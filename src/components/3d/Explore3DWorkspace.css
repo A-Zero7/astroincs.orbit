@@ -1,0 +1,752 @@
+/* =========================================================
+   ASTRONIA 3D EXPLORER WORKSPACE - WARM SAND / PARCHMENT THEME
+   Strict Geometric Rules:
+   - Palette: #FAF8F5 (base), #F7F4EE (light), #EAE5D9 (surface), #D8CEBD (active tan)
+   - Borders: 1px solid #DDD6C6
+   - Text: #1C1917 (charcoal), #78716C (muted tan/slate)
+   - Radii: strictly 3px-4px (Zero pills, zero floating glowing halos)
+   - 3D Canvas Viewport: #0F1115 wrapped in 1px solid #DDD6C6
+   ========================================================= */
+
+.astronia-explore-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #FAF8F5;
+  color: #1C1917;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.astronia-explore-body {
+  flex: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Left Objects Sidebar */
+.astronia-explore-left-sidebar {
+  width: 250px;
+  min-width: 250px;
+  background: #FAF8F5;
+  border-right: 1px solid #DDD6C6;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.astronia-explore-panel-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: #1C1917;
+  margin-bottom: 10px;
+  padding: 0 2px;
+  user-select: none;
+}
+
+.astronia-explore-search-box {
+  margin-bottom: 12px;
+}
+
+.astronia-explore-search-input {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #DDD6C6;
+  border-radius: 3px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #1C1917;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.astronia-explore-search-input::placeholder {
+  color: #A8A29E;
+}
+
+.astronia-explore-search-input:focus {
+  border-color: #1B4D3E;
+  box-shadow: 0 0 0 1px #1B4D3E;
+}
+
+.astronia-explore-objects-tree {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Circuit Object Card (Matching screenshot) */
+.astronia-explore-tree-node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 3px;
+  background: rgba(234, 229, 217, 0.45);
+  border: 1px solid #DDD6C6;
+  color: #1C1917;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  user-select: none;
+}
+
+.astronia-explore-tree-node:hover {
+  background: #EAE5D9;
+}
+
+.astronia-explore-tree-node.selected {
+  background: #EAE5D9;
+  border-color: #C5BDAF;
+  box-shadow: 0 0 0 1px #C5BDAF;
+}
+
+.astronia-explore-obj-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.astronia-explore-obj-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  background: #0F1115;
+  border: 1px solid #DDD6C6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  padding: 2px;
+  box-sizing: border-box;
+}
+
+.astronia-explore-obj-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.astronia-explore-tree-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1C1917;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.astronia-explore-tree-sublabel {
+  font-size: 10px;
+  color: #78716C;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.astronia-explore-obj-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.astronia-explore-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.astronia-explore-status-dot.tan {
+  background: #C5BDAF;
+}
+
+.astronia-explore-status-dot.green {
+  background: #1B4D3E;
+}
+
+/* Center 3D Viewport */
+.astronia-explore-canvas-container {
+  flex: 1;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+  background: #0F1115;
+  border-left: 1px solid #DDD6C6;
+  border-right: 1px solid #DDD6C6;
+}
+
+.astronia-explore-axis-gizmo {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 64px;
+  height: 64px;
+  z-index: 20;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Top Camera Mode Bar (Centered in Viewport) */
+.astronia-explore-floating-toolbar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: #EAE5D9;
+  border: 1px solid #DDD6C6;
+  border-radius: 3px;
+  padding: 2px 4px;
+  gap: 2px;
+  z-index: 30;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.astronia-explore-toolbar-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #1C1917;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.astronia-explore-toolbar-btn:hover {
+  background: rgba(216, 206, 189, 0.6);
+}
+
+.astronia-explore-toolbar-btn.active {
+  background: #D8CEBD;
+  border-color: #C5BDAF;
+  font-weight: 600;
+  color: #1C1917;
+}
+
+.astronia-explore-toolbar-sep {
+  width: 1px;
+  height: 14px;
+  background: #C5BDAF;
+  margin: 0 2px;
+}
+
+/* Top Centered Status Banner (Rectangular dark charcoal box) */
+.astronia-explore-status-banner {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #22201d;
+  border: 1px solid #383531;
+  border-radius: 3px;
+  padding: 5px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 25;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.astronia-explore-status-bullet {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.astronia-explore-status-text {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #D8CEBD;
+  white-space: nowrap;
+}
+
+/* Bottom Floating Control Dock (3D Explorer Orbit Tools) */
+.astronia-explore-bottom-dock {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: #FAF8F5;
+  border: 1px solid #DDD6C6;
+  border-radius: 3px;
+  padding: 3px 4px;
+  gap: 3px;
+  z-index: 30;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.astronia-explore-dock-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #1C1917;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.astronia-explore-dock-btn:hover {
+  background: #EAE5D9;
+}
+
+.astronia-explore-dock-btn.active {
+  background: #D8CEBD;
+  border-color: #C5BDAF;
+  font-weight: 600;
+  color: #1C1917;
+}
+
+.astronia-explore-dock-sep {
+  width: 1px;
+  height: 16px;
+  background: #DDD6C6;
+  margin: 0 2px;
+}
+
+/* Right Inspector Sidebar */
+.astronia-explore-right-sidebar {
+  width: 250px;
+  min-width: 250px;
+  background: #FAF8F5;
+  border-left: 1px solid #DDD6C6;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.astronia-explore-top-divider {
+  height: 1px;
+  background: #DDD6C6;
+  margin: -2px -12px 14px -12px;
+}
+
+.astronia-explore-prop-group {
+  margin-bottom: 18px;
+}
+
+.astronia-explore-prop-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: #78716C;
+  margin-bottom: 6px;
+  user-select: none;
+}
+
+.astronia-explore-axis-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.astronia-explore-axis-box {
+  display: flex;
+  align-items: center;
+  background: rgba(234, 229, 217, 0.6);
+  border: 1px solid #DDD6C6;
+  border-radius: 3px;
+  padding: 4px 6px;
+  height: 28px;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.astronia-explore-axis-box:focus-within {
+  border-color: #1B4D3E;
+  background: #FFFFFF;
+}
+
+.astronia-explore-axis-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #78716C;
+  margin-right: 4px;
+  user-select: none;
+}
+
+.astronia-explore-axis-val {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #1C1917;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  outline: none;
+  padding: 0;
+  text-align: right;
+}
+
+.astronia-explore-axis-unit {
+  font-size: 9px;
+  color: #78716C;
+  margin-left: 1px;
+  user-select: none;
+}
+
+.astronia-explore-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  margin-bottom: 6px;
+}
+
+.astronia-explore-toggle-label {
+  font-size: 12px;
+  color: #1C1917;
+  font-weight: 500;
+  user-select: none;
+}
+
+/* Rectangular Switch with Square Knob */
+.astronia-explore-rect-switch {
+  width: 28px;
+  height: 16px;
+  border-radius: 2px;
+  background: #EAE5D9;
+  border: 1px solid #DDD6C6;
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+  outline: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  display: flex;
+  align-items: center;
+}
+
+.astronia-explore-rect-switch.checked {
+  background: #1B4D3E;
+  border-color: #153D31;
+}
+
+.astronia-explore-switch-knob {
+  width: 12px;
+  height: 12px;
+  border-radius: 1px;
+  background: #A8A29E;
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.astronia-explore-rect-switch.checked .astronia-explore-switch-knob {
+  transform: translateX(12px);
+  background: #FFFFFF;
+}
+
+.astronia-explore-switch-check {
+  font-size: 8px;
+  font-weight: 900;
+  color: #1B4D3E;
+  line-height: 1;
+}
+
+/* =========================================================
+   DARK THEME PALETTE FOR ASTRONIA 3D EXPLORER WORKSPACE
+   Strict Consistency with Develop and Design Workspaces:
+   - Base background: #121212
+   - Sidebars & Floating Docks: #181818
+   - Borders: 1px solid #262626
+   - Hover: #262626 / Border #383838
+   - Active: #262626 / Border #383838 / Text #ffffff
+   - Text: #e5e5e5 (primary), #888888 (secondary/sublabel)
+   - Zero glowing halos, crisp geometric edges
+   ========================================================= */
+
+.astronia-explore-root.dark,
+.astronia-explore-root[data-theme="dark"] {
+  background: #121212;
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-left-sidebar,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-left-sidebar {
+  background: #181818;
+  border-right: 1px solid #262626;
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-panel-title,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-panel-title {
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-search-input,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-search-input {
+  background: #262626;
+  border: 1px solid #383838;
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-search-input::placeholder,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-search-input::placeholder {
+  color: #737373;
+}
+
+.astronia-explore-root.dark .astronia-explore-search-input:focus,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-search-input:focus {
+  border-color: #54a58e;
+  box-shadow: 0 0 0 1px #54a58e;
+}
+
+.astronia-explore-root.dark .astronia-explore-tree-node,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-tree-node {
+  background: #1f1f1f;
+  border: 1px solid #2e2e2e;
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-tree-node:hover,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-tree-node:hover {
+  background: #262626;
+  border-color: #383838;
+}
+
+.astronia-explore-root.dark .astronia-explore-tree-node.selected,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-tree-node.selected {
+  background: #282828;
+  border-color: #3f3f3f;
+  box-shadow: 0 0 0 1px #3f3f3f;
+}
+
+.astronia-explore-root.dark .astronia-explore-obj-thumb,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-obj-thumb {
+  background: #141414;
+  border: 1px solid #2e2e2e;
+}
+
+.astronia-explore-root.dark .astronia-explore-tree-label,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-tree-label {
+  color: #f5f5f5;
+}
+
+.astronia-explore-root.dark .astronia-explore-tree-sublabel,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-tree-sublabel {
+  color: #888888;
+}
+
+.astronia-explore-root.dark .astronia-explore-status-dot.tan,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-status-dot.tan {
+  background: #525252;
+}
+
+.astronia-explore-root.dark .astronia-explore-status-dot.green,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-status-dot.green {
+  background: #22c55e;
+}
+
+.astronia-explore-root.dark .astronia-explore-canvas-container,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-canvas-container {
+  background: #000000;
+  border-left: 1px solid #262626;
+  border-right: 1px solid #262626;
+}
+
+/* Floating Top Camera Toolbar */
+.astronia-explore-root.dark .astronia-explore-floating-toolbar,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-floating-toolbar {
+  background: #181818;
+  border: 1px solid #262626;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.astronia-explore-root.dark .astronia-explore-toolbar-btn,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-toolbar-btn {
+  color: #a3a3a3;
+}
+
+.astronia-explore-root.dark .astronia-explore-toolbar-btn:hover,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-toolbar-btn:hover {
+  background: #262626;
+  color: #ffffff;
+}
+
+.astronia-explore-root.dark .astronia-explore-toolbar-btn.active,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-toolbar-btn.active {
+  background: #262626;
+  border-color: #383838;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.astronia-explore-root.dark .astronia-explore-toolbar-sep,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-toolbar-sep {
+  background: #262626;
+}
+
+/* Floating Status Banner */
+.astronia-explore-root.dark .astronia-explore-status-banner,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-status-banner {
+  background: #181818;
+  border: 1px solid #262626;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.astronia-explore-root.dark .astronia-explore-status-text,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-status-text {
+  color: #d4d4d4;
+}
+
+/* Floating Bottom Control Dock */
+.astronia-explore-root.dark .astronia-explore-bottom-dock,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-bottom-dock {
+  background: #181818;
+  border: 1px solid #262626;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.astronia-explore-root.dark .astronia-explore-dock-btn,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-dock-btn {
+  color: #a3a3a3;
+}
+
+.astronia-explore-root.dark .astronia-explore-dock-btn:hover,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-dock-btn:hover {
+  background: #262626;
+  color: #ffffff;
+}
+
+.astronia-explore-root.dark .astronia-explore-dock-btn.active,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-dock-btn.active {
+  background: #262626;
+  border-color: #383838;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.astronia-explore-root.dark .astronia-explore-dock-sep,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-dock-sep {
+  background: #262626;
+}
+
+/* Right Sidebar / Inspector */
+.astronia-explore-root.dark .astronia-explore-right-sidebar,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-right-sidebar {
+  background: #181818;
+  border-left: 1px solid #262626;
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-top-divider,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-top-divider {
+  background: #262626;
+}
+
+.astronia-explore-root.dark .astronia-explore-prop-label,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-prop-label {
+  color: #888888;
+}
+
+.astronia-explore-root.dark .astronia-explore-axis-box,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-axis-box {
+  background: #1f1f1f;
+  border: 1px solid #262626;
+}
+
+.astronia-explore-root.dark .astronia-explore-axis-box:focus-within,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-axis-box:focus-within {
+  background: #262626;
+  border-color: #383838;
+}
+
+.astronia-explore-root.dark .astronia-explore-axis-tag,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-axis-tag {
+  color: #888888;
+}
+
+.astronia-explore-root.dark .astronia-explore-axis-val,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-axis-val {
+  color: #f5f5f5;
+}
+
+.astronia-explore-root.dark .astronia-explore-axis-unit,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-axis-unit {
+  color: #888888;
+}
+
+.astronia-explore-root.dark .astronia-explore-toggle-label,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-toggle-label {
+  color: #e5e5e5;
+}
+
+.astronia-explore-root.dark .astronia-explore-rect-switch,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-rect-switch {
+  background: #262626;
+  border: 1px solid #383838;
+}
+
+.astronia-explore-root.dark .astronia-explore-rect-switch.checked,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-rect-switch.checked {
+  background: #1B4D3E;
+  border-color: #153D31;
+}
+
+.astronia-explore-root.dark .astronia-explore-switch-knob,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-switch-knob {
+  background: #737373;
+}
+
+.astronia-explore-root.dark .astronia-explore-rect-switch.checked .astronia-explore-switch-knob,
+.astronia-explore-root[data-theme="dark"] .astronia-explore-rect-switch.checked .astronia-explore-switch-knob {
+  background: #ffffff;
+}
+
+/* Custom Scrollbars in Dark Mode */
+.astronia-explore-root.dark ::-webkit-scrollbar,
+.astronia-explore-root[data-theme="dark"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.astronia-explore-root.dark ::-webkit-scrollbar-track,
+.astronia-explore-root[data-theme="dark"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.astronia-explore-root.dark ::-webkit-scrollbar-thumb,
+.astronia-explore-root[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: #333333;
+  border-radius: 3px;
+}
+
+.astronia-explore-root.dark ::-webkit-scrollbar-thumb:hover,
+.astronia-explore-root[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: #444444;
+}

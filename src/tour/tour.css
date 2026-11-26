@@ -1,0 +1,137 @@
+/* ORBIT Guided Tour. Every rule is scoped to .otour-* so nothing in the existing UI is affected.
+   Colours mirror ORBIT's own palettes (dark: #181818 / #262626, light: beige #f3ece1 / #cfbea9,
+   accent: the green used in the Develop workspace). */
+
+.otour-root,
+.otour-welcome {
+  --otour-accent: #5a9a84;
+  --otour-bg: #181818;
+  --otour-fg: #e5e5e5;
+  --otour-muted: #a3a3a3;
+  --otour-border: #383838;
+  --otour-soft: #262626;
+  --otour-dim: rgba(0, 0, 0, 0.7);
+  --otour-btn-text: #ffffff;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  color: var(--otour-fg);
+  box-sizing: border-box;
+  letter-spacing: normal;
+}
+.otour-root[data-otour-theme="light"],
+.otour-welcome[data-otour-theme="light"] {
+  --otour-accent: #477b69;
+  --otour-bg: #f3ece1;
+  --otour-fg: #2d1d14;
+  --otour-muted: #725743;
+  --otour-border: #cfbea9;
+  --otour-soft: #ebdfd0;
+  --otour-dim: rgba(40, 26, 17, 0.6);
+}
+.otour-root *,
+.otour-welcome * { box-sizing: border-box; }
+
+/* ---------------- spotlight layer ---------------- */
+.otour-root {
+  position: fixed; inset: 0; z-index: 2147483000;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.otour-root.is-hidden { opacity: 0; }
+
+/* Swallows clicks and scrolling so the project cannot change during the tour. */
+.otour-blocker { position: fixed; inset: 0; pointer-events: auto; background: transparent; }
+
+/* The cut-out: a transparent box over the target plus a huge shadow that dims everything else.
+   The target itself is never moved or restyled, so its colours, borders and effects stay original. */
+.otour-spot {
+  position: fixed; pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--otour-accent),
+    0 0 0 6px color-mix(in srgb, var(--otour-accent) 30%, transparent),
+    0 0 0 200vmax var(--otour-dim);
+}
+.otour-spot.is-empty { box-shadow: 0 0 0 200vmax var(--otour-dim); }
+.otour-root.is-moving .otour-spot {
+  transition: left .35s cubic-bezier(.4,0,.2,1), top .35s cubic-bezier(.4,0,.2,1),
+              width .35s cubic-bezier(.4,0,.2,1), height .35s cubic-bezier(.4,0,.2,1),
+              border-radius .35s ease;
+}
+
+/* ---------------- tooltip ---------------- */
+.otour-tip {
+  position: fixed; left: 0; top: 0;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px); overflow-y: auto;
+  padding: 16px 18px 14px;
+  background: var(--otour-bg);
+  border: 1px solid var(--otour-border);
+  border-radius: 12px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.45);
+  pointer-events: auto; outline: none;
+  transition: opacity .2s ease;
+}
+.otour-root.is-moving .otour-tip { transition: opacity .2s ease, transform .35s cubic-bezier(.4,0,.2,1); }
+.otour-root.is-loading .otour-tip { opacity: 0; }
+
+.otour-chip {
+  display: inline-block; margin-bottom: 8px; padding: 2px 8px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--otour-accent);
+  background: color-mix(in srgb, var(--otour-accent) 15%, transparent);
+  border-radius: 999px;
+}
+.otour-chip[hidden] { display: none; }
+.otour-title { margin: 0 0 10px; font-size: 16px; font-weight: 700; line-height: 1.3; }
+
+.otour-qa { margin-bottom: 9px; }
+.otour-q { margin-bottom: 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--otour-accent); }
+.otour-a { margin: 0; font-size: 13px; line-height: 1.5; color: var(--otour-fg); }
+
+.otour-meta { display: flex; align-items: center; gap: 10px; margin: 14px 0 12px; }
+.otour-count { flex: none; font-size: 12px; color: var(--otour-muted); font-variant-numeric: tabular-nums; }
+.otour-progress { flex: 1; height: 4px; border-radius: 4px; background: var(--otour-soft); overflow: hidden; }
+.otour-bar { height: 100%; width: 0; background: var(--otour-accent); border-radius: 4px; transition: width .3s ease; }
+
+.otour-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.otour-nav { display: flex; gap: 8px; }
+
+/* ---------------- buttons ---------------- */
+.otour-btn {
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  padding: 6px 13px; border-radius: 6px; cursor: pointer;
+  color: var(--otour-fg); background: transparent; border: 1px solid var(--otour-border);
+  transition: background .15s ease, opacity .15s ease;
+}
+.otour-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--otour-fg) 9%, transparent); }
+.otour-btn:focus-visible { outline: 2px solid var(--otour-accent); outline-offset: 2px; }
+.otour-btn:disabled { opacity: .4; cursor: default; }
+.otour-primary { background: var(--otour-accent); border-color: var(--otour-accent); color: var(--otour-btn-text); }
+.otour-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--otour-accent) 85%, #fff); }
+.otour-ghost { border-color: transparent; color: var(--otour-muted); padding-left: 4px; padding-right: 4px; }
+
+/* ---------------- welcome modal ---------------- */
+.otour-welcome {
+  position: fixed; inset: 0; z-index: 2147483000;
+  display: grid; place-items: center; padding: 16px;
+  background: var(--otour-dim);
+  animation: otour-fade .25s ease both;
+}
+.otour-welcome-card {
+  width: min(460px, 100%); padding: 26px 26px 20px;
+  background: var(--otour-bg); border: 1px solid var(--otour-border); border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+  animation: otour-rise .3s cubic-bezier(.2,.8,.2,1) both;
+}
+.otour-w-title { margin: 0 0 10px; font-size: 20px; font-weight: 700; }
+.otour-w-body { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; color: var(--otour-muted); }
+.otour-w-list { margin: 4px 0 20px; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13.5px; color: var(--otour-muted); }
+.otour-w-list strong { color: var(--otour-accent); font-weight: 700; }
+.otour-w-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+@keyframes otour-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes otour-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .otour-root, .otour-tip, .otour-bar, .otour-welcome, .otour-welcome-card { animation: none !important; transition: none !important; }
+  .otour-root.is-moving .otour-spot, .otour-root.is-moving .otour-tip { transition: none !important; }
+}

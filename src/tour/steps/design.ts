@@ -1,0 +1,98 @@
+import type { TourStep } from "../types";
+
+const t = (id: string) => `[data-tour="${id}"]`;
+const TOGGLE_RIGHT_PANEL = '[aria-label="Toggle Astronia AI panel"]';
+const SECTION = "Design Workspace";
+
+export const DESIGN_STEPS: TourStep[] = [
+  {
+    id: "design-nav",
+    section: SECTION,
+    workspace: "design",
+    target: 'nav[aria-label="Primary Workspaces Navigation"]',
+    placement: "right",
+    title: "Left Navigation Bar",
+    what: "The slim bar on the far left with an icon for each ORBIT workspace.",
+    use: "It switches between Design, Develop and Explore. They all work on the same project.",
+    how: "Click an icon, or press Ctrl+1, Ctrl+2 or Ctrl+3. The gear at the bottom opens Settings.",
+  },
+  {
+    id: "design-components",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-components"),
+    placement: "right",
+    title: "Components Panel",
+    what: "A library of the electronic parts you can add to your circuit.",
+    use: "You pick the parts your circuit needs here, such as LEDs, resistors and sensors.",
+    how: "Search by name or open a category, then drag a part onto the canvas or click it to place it.",
+  },
+  {
+    id: "design-canvas",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-canvas"),
+    title: "Circuit Canvas",
+    what: "The main workbench where your circuit is built and where it runs when you simulate.",
+    use: "You place parts, arrange them and connect them together.",
+    how: "Drag a part to move it. Drag from one pin to another to connect them. Press R to rotate a selected part or Del to remove it.",
+  },
+  {
+    id: "design-canvas-controls",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-canvas-controls"),
+    placement: ["left", "bottom"],
+    title: "Canvas Controls",
+    what: "A small floating toolbar in the top-right corner of the canvas.",
+    use: "It controls your view: zoom in and out, fit the circuit on screen, or centre the canvas. The last button deletes the selected part or clears the canvas.",
+    how: "Click the zoom buttons to change the view. Use the delete button carefully, since it removes things from your circuit.",
+  },
+  {
+    id: "design-properties",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-properties"),
+    placement: "left",
+    title: "Properties Panel",
+    what: "A panel on the right that shows the details of the part you have selected.",
+    use: "You can read a part's pins and live readings, and change its settings, such as a resistor's value or an LED's colour.",
+    how: "Click a part on the canvas, then edit its values here. Open or close this panel with the panel icon at the top right.",
+    before: async (ctx) => {
+      await ctx.openIfClosed(t("design-properties"), TOGGLE_RIGHT_PANEL);
+    },
+  },
+  {
+    id: "design-errors",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-tab-errors"),
+    placement: "top",
+    title: "Errors & Guidance",
+    what: "A tab at the bottom of the canvas that lists problems found in your circuit.",
+    use: "It flags issues such as floating pins or short circuits and shows how many there are.",
+    how: "Click the tab to open the list and read each message. The count drops as you fix the problems.",
+  },
+  {
+    id: "design-assembly",
+    section: SECTION,
+    workspace: "design",
+    target: t("design-tab-assembly"),
+    placement: "top",
+    title: "Assembly Guide",
+    what: "A tab next to Errors & Guidance with written assembly notes for your circuit.",
+    use: "It helps you understand which connections your circuit needs, for example when you build it on real hardware.",
+    how: "Click the tab to open the notes. Click it again to collapse the drawer.",
+  },
+  {
+    id: "design-toolbar",
+    section: SECTION,
+    workspace: "design",
+    target: t("top-toolbar"),
+    placement: "bottom",
+    title: "Top Toolbar",
+    what: "The bar across the top of ORBIT with your project and editing controls.",
+    use: "Manage your project, undo mistakes and run the simulation from one place.",
+    how: "Use File to create or open projects and templates, click the project name to rename it, and use the save icon, Undo and Redo. Press RUN to start the simulation and STOP to end it.",
+  },
+];

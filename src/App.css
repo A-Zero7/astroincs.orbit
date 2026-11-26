@@ -1,0 +1,1052 @@
+@import "tailwindcss";
+
+/* =========================================================
+   ASTRONIA — Clean Modern Workspace Stylesheet
+   Obsidian / Dark Slate Design System
+   ========================================================= */
+
+:root {
+  --bg-primary: #070a12;
+  --bg-secondary: #0c111d;
+  --bg-surface: #121927;
+  --bg-elevated: #1a2336;
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-cyan: #06b6d4;
+  --accent-indigo: #6366f1;
+  --accent-purple: #8b5cf6;
+  --accent-emerald: #10b981;
+  --accent-rose: #f43f5e;
+  --accent-amber: #f59e0b;
+
+  /* Astronia Studio Beige & Brown Workbench Design System */
+  --studio-bg-desk: #ece3d6;
+  --studio-bg-rail: #dfcebc;
+  --studio-bg-rail-active: #cbbaa6;
+  --studio-bg-panel: #f3ece1;
+  --studio-bg-card: #ebdcd0;
+  --studio-bg-card-hover: #e4d5c4;
+  --studio-bg-input: #faf5ee;
+  --studio-border-subtle: #ded0bf;
+  --studio-border-medium: #cbb8a3;
+  --studio-border-strong: #b09b86;
+  --studio-text-deep: #2d1d14;
+  --studio-text-primary: #362317;
+  --studio-text-secondary: #6e5440;
+  --studio-text-muted: #8f7562;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+/* Hide scrollbar universally while maintaining full smooth scrolling */
+html,
+body,
+#root,
+* {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+::-webkit-scrollbar {
+  display: none !important;
+  width: 0px !important;
+  height: 0px !important;
+  background: transparent !important;
+}
+
+html {
+  scroll-behavior: auto;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+
+/* Home Mode: ONLY the home page is vertically scrollable */
+html.orbit-home-mode {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  position: static !important;
+}
+
+body.orbit-home-mode {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: hidden !important;
+  overflow-y: visible !important;
+  position: static !important;
+}
+
+body.orbit-home-mode #root {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow: visible !important;
+  position: static !important;
+}
+
+/* Studio Mode: STRICTLY NON-SCROLLABLE rigid 100% fixed viewport */
+html.orbit-studio-mode,
+body.orbit-studio-mode,
+body.orbit-studio-mode #root {
+  width: 100% !important;
+  height: 100% !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  overflow: hidden !important;
+  position: fixed !important;
+  inset: 0 !important;
+  overscroll-behavior: none !important;
+  touch-action: none;
+}
+
+/* App Shell */
+.astronia-app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+/* Header Bar */
+.astronia-header {
+  height: 50px;
+  min-height: 50px;
+  background: rgba(12, 17, 29, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  z-index: 100;
+}
+
+.astronia-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.astronia-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+
+.astronia-brand-badge {
+  background: linear-gradient(135deg, #06b6d4, #6366f1);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.astronia-project-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* Header Center Actions */
+.astronia-header-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.astronia-sim-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.astronia-sim-toggle.running {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.astronia-sim-toggle.running:hover {
+  background: rgba(16, 185, 129, 0.25);
+}
+
+.astronia-sim-toggle.paused {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.astronia-sim-toggle.paused:hover {
+  background: rgba(245, 158, 11, 0.25);
+}
+
+.astronia-sim-indicator-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.astronia-sim-indicator-dot.active {
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
+  animation: pulse-glow 2s infinite ease-in-out;
+}
+
+.astronia-sim-indicator-dot.inactive {
+  background: #f59e0b;
+}
+
+@keyframes pulse-glow {
+
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.6;
+    transform: scale(0.9);
+  }
+}
+
+/* =========================================================
+   CIRCUIT 2D ANIMATIONS (Motors, Wires, Sound Waves, Pulse)
+========================================================= */
+@keyframes orbitDcSpin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitCurrentFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes orbitPulseGlow {
+
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.orbit-dc-rotor-spinning {
+  animation: orbitDcSpin 0.28s linear infinite;
+  transform-origin: 0px 0px;
+}
+
+@keyframes orbitServoSweep {
+  0% {
+    transform: rotate(-65deg);
+  }
+
+  50% {
+    transform: rotate(65deg);
+  }
+
+  100% {
+    transform: rotate(-65deg);
+  }
+}
+
+.orbit-servo-horn-animated {
+  animation: orbitServoSweep 1.8s ease-in-out infinite;
+  transform-origin: 0px 0px;
+}
+
+.orbit-wire-active-flow {
+  stroke-dasharray: 8 4;
+  animation: orbitCurrentFlow 1s linear infinite;
+}
+
+/* Header Right Actions */
+.astronia-header-right,
+.astronia-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 45px !important;
+}
+
+@media (max-width: 640px) {
+  .astronia-top-actions {
+    margin-right: 16px !important;
+  }
+}
+
+.astronia-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.astronia-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.astronia-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.astronia-btn-primary {
+  background: linear-gradient(135deg, #06b6d4, #3b82f6);
+  border-color: rgba(6, 182, 212, 0.4);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.astronia-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 4px 12px rgba(6, 182, 212, 0.3);
+}
+
+/* Component Palette Toolbar */
+.astronia-palette-bar {
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  z-index: 90;
+}
+
+.astronia-palette-bar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.astronia-palette-bar::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+.astronia-palette-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.12s ease;
+  flex-shrink: 0;
+}
+
+.astronia-palette-item:hover {
+  background: var(--bg-elevated);
+  border-color: var(--accent-cyan);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+/* Canvas Viewport */
+.astronia-canvas-container {
+  flex: 1 1 0;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #080b10;
+}
+
+/* Circuit Canvas Core Classes — Electronics Workbench Cutting Mat */
+.orbit-circuit-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  background-color: var(--canvas-bg, #174330);
+  transition: background-color 0.2s ease;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.orbit-mat-grid-layer {
+  position: absolute;
+  inset: 28px;
+  border-radius: 20px;
+  border: 1.5px solid var(--canvas-mat-border, rgba(58, 131, 100, 0.75));
+  background-image:
+    linear-gradient(to right, var(--canvas-grid-line, rgba(58, 131, 100, 0.45)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid-line, rgba(58, 131, 100, 0.45)) 1px, transparent 1px);
+  background-size: 24px 24px;
+  pointer-events: none;
+  z-index: 0;
+  transition: border-color 0.2s ease;
+  will-change: background-position;
+}
+
+.orbit-canvas-clipping-wrapper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.orbit-mat-border-overlay {
+  position: absolute;
+  inset: 28px;
+  border-radius: 20px;
+  border: 1.5px solid var(--canvas-mat-border, rgba(58, 131, 100, 0.75));
+  background: transparent !important;
+  pointer-events: none;
+  z-index: 20;
+  transition: border-color 0.2s ease, opacity 0.2s ease;
+}
+
+[data-grid="none"] .orbit-mat-border-overlay {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+/* Dots Grid Variant */
+[data-grid="dots"] .orbit-mat-grid-layer {
+  background-image: radial-gradient(circle at 1px 1px, var(--canvas-grid-dot, #52d689) 0.8px, transparent 1.15px);
+}
+
+/* None Grid Variant */
+[data-grid="none"] .orbit-mat-grid-layer {
+  background-image: none !important;
+  border-color: transparent !important;
+  opacity: 0 !important;
+}
+
+/* Lines Grid Variant (explicit) */
+[data-grid="lines"] .orbit-mat-grid-layer {
+  background-image:
+    linear-gradient(to right, var(--canvas-grid-line, rgba(58, 131, 100, 0.45)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid-line, rgba(58, 131, 100, 0.45)) 1px, transparent 1px);
+}
+
+/* Wire animations disabled */
+.orbit-wire-current-flow {
+  display: none !important;
+  animation: none !important;
+}
+
+/* Reduce Motion System Override */
+.reduce-motion,
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.001s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001s !important;
+}
+
+/* Compact Component Library */
+[data-compact-components="true"] .orbit-comp-item-row {
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+}
+
+[data-compact-components="true"] .orbit-comp-item-icon {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+/* Pin Labels Visibility */
+[data-show-pin-labels="false"] .orbit-silkscreen-pin-label,
+[data-show-pin-labels="false"] .orbit-pin-label-text {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Power Rail Highlighting */
+[data-highlight-power-rails="true"] .orbit-power-rail-glow {
+  opacity: 1 !important;
+}
+
+[data-highlight-power-rails="false"] .orbit-power-rail-glow {
+  opacity: 0 !important;
+}
+
+.orbit-canvas-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  z-index: 2;
+  will-change: transform;
+  contain: layout style;
+}
+
+.orbit-component {
+  position: absolute;
+  user-select: none;
+  z-index: 2;
+  pointer-events: none;
+  contain: layout style;
+  will-change: left, top;
+}
+
+.orbit-board-wrapper-draggable {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.orbit-realistic-component-wrapper {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.orbit-astronics-board-wrapper,
+.orbit-custom-component {
+  pointer-events: none;
+}
+
+.orbit-component svg {
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* Sticker Interaction Boundary: only visual painted SVG shapes capture pointer events */
+.orbit-component svg :is(path, polygon, rect, circle, ellipse, line, text):not([pointer-events="none"]):not(.orbit-board-shadow) {
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.orbit-component.is-dragging {
+  will-change: left, top;
+  transition: none !important;
+  pointer-events: none;
+  z-index: 50 !important;
+}
+
+.orbit-component:active svg :is(path, polygon, rect, circle, ellipse, line, text):not([pointer-events="none"]),
+.orbit-component.is-dragging svg :is(path, polygon, rect, circle, ellipse, line, text):not([pointer-events="none"]) {
+  cursor: grabbing;
+}
+
+/* Pins and interactive controls retain their dedicated cursors and behavior */
+.orbit-pin-socket-group,
+.orbit-pin-socket-group *,
+[data-pin-id],
+[data-pin-id] *,
+.orbit-pin,
+.orbit-pin * {
+  cursor: crosshair !important;
+}
+
+.orbit-interactive-button,
+.orbit-interactive-button * {
+  cursor: pointer !important;
+}
+
+.orbit-board-shadow,
+[data-shadow="true"] {
+  pointer-events: none !important;
+}
+
+.orbit-realistic-component-wrapper:hover {
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.48));
+}
+
+.orbit-wires {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.orbit-wire {
+  stroke-linecap: round;
+  opacity: 0.95;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.orbit-wire:hover {
+  stroke-width: 3.6px !important;
+}
+
+.orbit-waypoint-handle {
+  cursor: grab;
+  pointer-events: all;
+  transition: r 0.12s ease, stroke-width 0.12s ease, fill 0.12s ease, stroke 0.12s ease;
+}
+
+.orbit-waypoint-handle:hover {
+  r: 8px;
+  stroke-width: 3.2px;
+  stroke: #0284c7;
+  fill: #f0f9ff;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
+}
+
+.orbit-waypoint-handle:active {
+  cursor: grabbing;
+  r: 8.5px;
+  stroke: #0369a1;
+}
+
+.orbit-wire-color-picker-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #0d1117;
+  border: 1px solid #303846;
+  border-radius: 8px;
+  z-index: 60;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+}
+
+.orbit-color-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s ease;
+}
+
+.orbit-color-swatch:hover {
+  transform: scale(1.2);
+}
+
+/* Empty Canvas Hero State (Crisp High-Precision Acrylic Card on Cutting Mat) */
+.orbit-empty-canvas-state {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  pointer-events: auto;
+  z-index: 10;
+  max-width: 480px;
+  width: 90%;
+  background: var(--card-bg, #153c2c);
+  border: 1.5px solid var(--card-border, rgba(82, 214, 137, 0.35));
+  border-radius: 20px;
+  padding: 34px 32px 28px 32px;
+  box-shadow: 0 20px 48px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  user-select: none;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.orbit-empty-title {
+  margin: 14px 0 8px 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.015em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+}
+
+.orbit-empty-desc {
+  margin: 0 0 24px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--card-desc, #a4cebb);
+  max-width: 390px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  transition: color 0.25s ease;
+}
+
+.orbit-empty-desc strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.orbit-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.orbit-empty-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fdfbf7;
+  color: #1f2937;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  padding: 9px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12);
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.orbit-empty-btn-primary:hover {
+  background: #ffffff;
+  color: #111827;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
+}
+
+.orbit-empty-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--card-btn-sec-bg, rgba(45, 84, 68, 0.72));
+  color: #ffffff;
+  border: 1.2px solid var(--card-btn-sec-border, rgba(120, 195, 155, 0.4));
+  padding: 9px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.orbit-empty-btn-secondary:hover {
+  background: var(--card-btn-sec-hover-bg, rgba(58, 106, 86, 0.9));
+  color: #ffffff;
+  transform: translateY(-1px);
+  border-color: var(--card-btn-sec-hover-border, rgba(140, 220, 175, 0.6));
+}
+
+.orbit-btn-danger {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fb7185;
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.orbit-btn-danger:hover {
+  background: rgba(244, 63, 94, 0.3);
+}
+
+/* Drag over active state on cutting mat */
+.orbit-circuit-canvas.orbit-canvas-drag-active {
+  box-shadow: inset 0 0 0 2px rgba(114, 196, 156, 0.7);
+}
+
+
+/* =========================================================
+   ASTRONIA DARK STUDIO — Exact Palette from astronia_circuit_designer.html
+   dark1: #4a4a4a (Lighter grey accent)
+   dark2: #383838 (Medium grey panel)
+   dark3: #262626 (Dark border / card)
+   dark4: #181818 (Deep charcoal background)
+   dark5: #0a0a0a (Deepest black for canvas)
+   ========================================================= */
+
+[data-theme="dark"],
+.dark {
+  --dark1: #4a4a4a;
+  --dark2: #383838;
+  --dark3: #262626;
+  --dark4: #181818;
+  --dark5: #0a0a0a;
+
+  --bg-primary: #181818;
+  --bg-secondary: #262626;
+  --bg-surface: #383838;
+  --bg-elevated: #4a4a4a;
+  --border-subtle: #262626;
+  --border-strong: #383838;
+  --text-primary: #ffffff;
+  --text-secondary: #d1d5db;
+  --text-muted: #9ca3af;
+
+  /* Overrides for studio workbench design system in dark mode */
+  --studio-bg-desk: #181818;
+  --studio-bg-rail: #181818;
+  --studio-bg-rail-active: #262626;
+  --studio-bg-panel: #181818;
+  --studio-bg-card: #262626;
+  --studio-bg-card-hover: #383838;
+  --studio-bg-input: #262626;
+  --studio-border-subtle: #262626;
+  --studio-border-medium: #383838;
+  --studio-border-strong: #4a4a4a;
+  --studio-text-deep: #ffffff;
+  --studio-text-primary: #f3f4f6;
+  --studio-text-secondary: #d1d5db;
+  --studio-text-muted: #9ca3af;
+}
+
+/* Dark mode canvas and cutting mat overrides */
+[data-theme="dark"] .orbit-circuit-canvas,
+.dark .orbit-circuit-canvas {
+  background-color: var(--canvas-bg, #0c2118) !important;
+}
+
+/* Black Canvas Mode Refinements */
+[data-accent="black"] .orbit-empty-canvas-state {
+  background: rgba(18, 18, 20, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  box-shadow: 0 20px 48px -10px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-accent="black"] .orbit-empty-icon-chip {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+[data-theme="dark"] .orbit-mat-grid-layer,
+.dark .orbit-mat-grid-layer {
+  border-color: var(--canvas-mat-border, rgba(56, 56, 56, 0.45)) !important;
+}
+
+/* Component Names in Dark Theme */
+[data-theme="dark"] aside .truncate,
+.dark aside .truncate {
+  color: #d1d5db !important;
+}
+
+[data-theme="dark"] aside svg [stroke="#432616"],
+.dark aside svg [stroke="#432616"] {
+  stroke: #9ca3af !important;
+}
+
+[data-theme="dark"] aside svg [fill="#432616"],
+.dark aside svg [fill="#432616"] {
+  fill: #9ca3af !important;
+}
+
+/* =========================================================
+   ASTRONIA PROPERTIES INSPECTOR PANEL AIRY DESIGN
+   Guaranteed styles for padding, margins, and gaps from all edges
+   ========================================================= */
+
+.astronia-properties-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.astronia-panel-header {
+  height: 56px !important;
+  padding: 0 24px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-shrink: 0 !important;
+}
+
+.astronia-panel-tabs {
+  padding: 0 24px !important;
+  gap: 24px !important;
+  display: flex !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+}
+
+.astronia-panel-content {
+  padding: 24px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 22px !important;
+  overflow-y: auto !important;
+  flex: 1 1 0% !important;
+}
+
+.astronia-panel-section {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 14px !important;
+}
+
+.astronia-panel-fields {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 14px !important;
+  padding-top: 4px !important;
+}
+
+.astronia-panel-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 14px !important;
+}
+
+.astronia-panel-divider {
+  margin: 16px 0 !important;
+}
+
+.astronia-panel-footer {
+  padding: 18px 24px !important;
+  gap: 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+}
+
+
+/* =========================================================
+   ASTRONIA OFFICIAL TYPOGRAPHY & AUTH STYLING
+   ========================================================= */
+.font-astronia {
+  font-family: 'Orbitron', 'Ethnocentric', system-ui, -apple-system, sans-serif !important;
+  letter-spacing: 0.12em !important;
+  font-weight: 900 !important;
+  text-transform: uppercase !important;
+}
+
+/* =========================================================
+   CUSTOM RANGE SLIDER (Component Inspector & Rotator)
+   ========================================================= */
+.custom-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 50%;
+  background: #1B4D3E;
+  cursor: pointer;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+.custom-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.custom-range::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border-radius: 50%;
+  background: #1B4D3E;
+  cursor: pointer;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+
+@keyframes popUnderFade {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.96);
+  }
+
+  12% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+
+  85% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -2px) scale(0.98);
+  }
+}
+
+.orbit-pop-under {
+  animation: popUnderFade 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
