@@ -7,6 +7,7 @@ import {
   THEME_OPTIONS,
   type AstroniaSettings,
 } from "../../core/settings/SettingsContext";
+import { GEMINI_MODEL_CONFIG } from "../../core/ai/modelConfig";
 
 export { DEFAULT_SETTINGS, ACCENT_OPTIONS, THEME_OPTIONS, type AstroniaSettings };
 
@@ -1126,7 +1127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                         transition: "color 0.2s ease",
                       }}
                     >
-                      Used exclusively for intelligent C++ sketch generation and automatic compiler error repair via Google Gemini (<code style={{ backgroundColor: p.codeBg, color: p.codeColor, padding: "1px 4px", borderRadius: "3px", transition: "all 0.2s ease" }}>gemini-3.8-flash</code>).
+                      Used exclusively for intelligent C++ sketch generation and automatic compiler error repair via Google Gemini (<code style={{ backgroundColor: p.codeBg, color: p.codeColor, padding: "1px 4px", borderRadius: "3px", transition: "all 0.2s ease" }}>{GEMINI_MODEL_CONFIG.primaryModel}</code>).
                     </p>
 
                     <div

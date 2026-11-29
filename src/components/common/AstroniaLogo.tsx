@@ -1,5 +1,5 @@
 import React from "react";
-import { useTheme } from "../../core/theme/ThemeContext";
+import { useOptionalTheme } from "../../core/theme/ThemeContext";
 
 export interface AstroniaLogoProps {
   size?: "sm" | "md" | "lg" | "xl" | number;
@@ -11,14 +11,6 @@ export interface AstroniaLogoProps {
   onClick?: () => void;
 }
 
-const useThemeSafe = () => {
-  try {
-    return useTheme();
-  } catch {
-    return { isDark: false };
-  }
-};
-
 export const AstroniaLogo: React.FC<AstroniaLogoProps> = ({
   size = "md",
   showWordmark = true,
@@ -28,7 +20,8 @@ export const AstroniaLogo: React.FC<AstroniaLogoProps> = ({
   subtitle,
   onClick,
 }) => {
-  const { isDark } = useThemeSafe();
+  const theme = useOptionalTheme();
+  const isDark = theme?.isDark ?? false;
   const effectiveIsDark =
     variant === "dark" ? true : variant === "light" ? false : isDark;
 

@@ -3,15 +3,17 @@ import type { CircuitComponent, CircuitConnection } from "../../core/types/circu
 import { compilerService, type CompilationDiagnostic, type CompilationResult } from "../../core/firmware/compilerService";
 import { tokenizeCppDocument, VSCODE_COLORS, VSCODE_LIGHT_COLORS, type CodeToken } from "../../core/firmware/cppSyntaxHighlighter";
 import { useSettings } from "../../core/settings/SettingsContext";
-import { useTheme } from "../../core/theme/ThemeContext";
-import { geminiCodeService, isGeminiApiKeyError, formatGeminiErrorMessage } from "../../core/ai/geminiCodeService";
+import { useOptionalTheme } from "../../core/theme/ThemeContext";
+import { toCanonicalBoardPinId } from "../../core/simulation/arduinoRuntime";
+import { geminiCodeService, isGeminiApiKeyError, isGeminiAbortError, formatGeminiErrorMessage } from "../../core/ai/geminiCodeService";
+import { GEMINI_MODEL_CONFIG } from "../../core/ai/modelConfig";
 import { webSerialHardware } from "../../core/hardware/webSerialHardware";
 import { projectStore } from "../../core/project/projectStore";
 import OscilloscopeView from "./OscilloscopeView";
 import {
   ChevronDown, ChevronRight, ChevronUp, Copy,
   FileCode2, Maximize2, Minimize2,
-  Plus, Send, Trash2,
+  Plus, Send, Square, Trash2,
   X, Activity, Eye, EyeOff, Loader2, Pencil, AlertCircle
 } from "lucide-react";
 
@@ -20,12 +22,16 @@ interface DevelopWorkspaceProps {
   onOpenFile?: () => void;
   code: string;
   onCodeChange: (code: string) => void;
-  onUploadCode: (code: string, fileName?: string) => void;
+  onUploadCode: (code: string, fileName?: string, targetBoardId?: string) => void;
+  boards?: { id: string; name: string }[];
+  activeBoardId?: string | null;
+  onSelectBoard?: (boardId: string) => void;
   serialLogs: string[];
   onClearSerial: () => void;
   onSendSerial: (text: string) => void;
   pinStates: Record<string, boolean>;
   pwmValues: Record<string, number>;
+  activeSketchPins?: string[];
   isSimulating: boolean;
   allComponents?: CircuitComponent[];
   connections?: CircuitConnection[];
@@ -108,11 +114,8 @@ const FONT = 'Inter, "Segoe UI", Arial, sans-serif';
 const MONO = 'Consolas, "SFMono-Regular", Menlo, monospace';
 
 const useThemeSafe = () => {
-  try {
-    return useTheme();
-  } catch {
-    return { isDark: false, theme: "light" as const, toggleTheme: () => {}, setTheme: () => {}, colors: {} as any };
-  }
+  const theme = useOptionalTheme();
+  return theme ?? { isDark: false, theme: "light" as const, toggleTheme: () => {}, setTheme: () => {}, colors: {} as Record<string, string> };
 };
 
 const TEMPLATES: Template[] = [
@@ -154,8 +157,8 @@ function makeDiff(before: string, after: string): DiffLine[] {
 
 export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
   const {
-    fileName = "sketch.ino", code, onCodeChange, onUploadCode, serialLogs, onClearSerial,
-    onSendSerial, pinStates, pwmValues, isSimulating, allComponents = [], connections = [],
+    fileName = "sketch.ino", code, onCodeChange, onUploadCode, boards = [], activeBoardId = null, onSelectBoard, serialLogs, onClearSerial,
+    onSendSerial, pinStates, pwmValues, activeSketchPins = [], isSimulating, allComponents = [], connections = [],
     isRightPanelOpen: controlledPanelOpen, onToggleRightPanel,
     onUndoRedoStateChange, onRegisterUndoRedo, isActive = true
   } = props;
@@ -319,7 +322,15 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<"generate" | "fix">("generate");
   const [aiBusy, setAiBusy] = useState(false);
+  const [streamingPreview, setStreamingPreview] = useState("");
   const [aiResult, setAiResult] = useState<{ code: string; original: string; explanation: string; kind: "generate" | "fix" } | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
   const [_logs, setLogs] = useState<string[]>([
     "avr-gcc toolchain idle. Click Verify to compile, or Upload to flash the binary to the board.",
     "> Astronia ready.",
@@ -639,6 +650,17 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
 
   // Dedicated physical hardware flasher (used when triggered via Hardware Port Selector or when hardware is connected)
   const flashPhysicalHardware = useCallback(async () => {
+    if (!webSerialHardware.isSupported()) {
+      const reason =
+        webSerialHardware.getUnsupportedReason() ||
+        "Physical USB flashing requires a Chromium browser over HTTPS or localhost.";
+      setLogs(prev => [...prev, `> [Hardware Flasher] ${reason}`]);
+      window.dispatchEvent(new CustomEvent("astronia:upload-result", {
+        detail: { success: false, message: reason }
+      }));
+      return;
+    }
+
     const { code: codeToUpload, name: targetName } = getFileOnScreen();
     if (!codeToUpload || codeToUpload.trim().length === 0) {
       setLogs(prev => [...prev, "> [Hardware Flasher] Flashing cancelled: No sketch available to flash."]);
@@ -660,14 +682,16 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     const currentBoard = webSerialHardware.getBoard();
     setLogs(prev => [
       ...prev,
-      `> [Hardware Flasher] Target: ${currentBoard ? `${currentBoard.company} ${currentBoard.model}` : "Astronics Alpha"} (${currentBoard?.portLabel || "COM3"}) • Sketch: '${targetName}'`,
-      "> [avrdude] Initializing Web Serial transport (STK500 v1 @ 115200 baud)...",
+      `> [Hardware Flasher] Target: ${currentBoard ? `${currentBoard.company} ${currentBoard.model}` : "Astronics Alpha"} (${currentBoard?.portLabel || "USB"}) • Sketch: '${targetName}'`,
+      "> [WebSerial] Initializing STK500v1 hardware flasher...",
     ]);
     const hardwareSuccess = await webSerialHardware.flashSketchToHardware(codeToUpload, targetName);
     if (hardwareSuccess) {
-      onUploadCode(codeToUpload, targetName);
+      if (allComponents.some((comp) => comp.type === "astronics-alpha")) {
+        onUploadCode(codeToUpload, targetName, activeBoardId ?? undefined);
+      }
       window.dispatchEvent(new CustomEvent("astronia:upload-result", {
-        detail: { success: true, message: `'${targetName}' uploaded to physical hardware` }
+        detail: { success: true, message: `'${targetName}' flashed and verified on physical hardware` }
       }));
     } else {
       const failureMsg = webSerialHardware.getFlashStatus().message || "Hardware upload failed";
@@ -676,26 +700,37 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
         detail: { success: false, message: failureMsg }
       }));
     }
-  }, [compile, getFileOnScreen, onUploadCode]);
+  }, [compile, getFileOnScreen, onUploadCode, allComponents, activeBoardId]);
 
   // Toolbar Upload button targets physical board if connected, else virtual simulation board
   const upload = useCallback(async () => {
-    const { code: codeToUpload, name: targetName } = getFileOnScreen();
-    if (!codeToUpload || codeToUpload.trim().length === 0) {
-      setLogs(prev => [...prev, "> [Upload] Upload cancelled: No sketch available to upload."]);
-      return;
-    }
-
     // If a physical hardware board is currently connected via Web Serial, prioritize physical flashing
     if (webSerialHardware.isConnected()) {
       await flashPhysicalHardware();
       return;
     }
 
+    // Strict Board Existence Guard for virtual simulation upload
+    const hasBoard = allComponents.some((comp) => comp.type === "astronics-alpha");
+    if (!hasBoard) {
+      const msg = "Place an Astronics Alpha on the canvas first.";
+      setLogs(prev => [...prev, `> [Upload] ${msg}`]);
+      window.dispatchEvent(new CustomEvent("astronia:upload-result", {
+        detail: { success: false, message: msg }
+      }));
+      return;
+    }
+
+    const { code: codeToUpload, name: targetName } = getFileOnScreen();
+    if (!codeToUpload || codeToUpload.trim().length === 0) {
+      setLogs(prev => [...prev, "> [Upload] Upload cancelled: No sketch available to upload."]);
+      return;
+    }
+
     const result = await compile(codeToUpload, targetName, { silentToast: true });
     if (!result?.success) {
       const firstErr = result?.diagnostics?.find(d => d.severity === "error")?.message;
-      setLogs(prev => [...prev, "> [Upload] Flashing cancelled. Resolve compilation errors first."]);
+      setLogs(prev => [...prev, "> [Upload] Upload cancelled. Resolve compilation errors first."]);
       window.dispatchEvent(new CustomEvent("astronia:upload-result", {
         detail: {
           success: false,
@@ -705,22 +740,17 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
       return;
     }
 
-    // Upload directly to the Design Workspace's virtual Astronics Alpha board
+    // Upload to the Design Workspace's virtual Astronics Alpha via unified RuntimeController
     setLogs(prev => [
       ...prev,
-      `> [Upload] Target: Astronics Alpha (Design Workspace Virtual Board) • Sketch: '${targetName}'`,
-      "> [avrdude] Connecting to Astronics Alpha over virtual UART (115200 baud)...",
-      "> [avrdude] Device signature = 0x1e950f (ATmega328P @ 16MHz)",
-      `> [avrdude] Flashing ${result.flashBytes} bytes of program memory from '${targetName}'...`,
-      "> [avrdude] Verification: 100% verified.",
-      `> [Success] '${targetName}' uploaded successfully to Astronics Alpha in Design Workspace. MCU reset and running.`,
-      "> [Notice] To flash a real physical board, connect your USB hardware in the port selector.",
+      `> [Virtual MCU] Compiled '${targetName}' (${result.flashBytes} bytes Flash, ${result.sramBytes} bytes SRAM).`,
+      `> [Virtual MCU${activeBoardId ? `:${activeBoardId}` : ""}] Resetting virtual ATmega328P state and starting real-time simulation.`,
     ]);
-    onUploadCode(codeToUpload, targetName);
+    onUploadCode(codeToUpload, targetName, activeBoardId ?? undefined);
     window.dispatchEvent(new CustomEvent("astronia:upload-result", {
-      detail: { success: true, message: `'${targetName}' uploaded successfully` }
+      detail: { success: true, message: `'${targetName}' loaded on virtual Astronics Alpha` }
     }));
-  }, [compile, getFileOnScreen, onUploadCode, flashPhysicalHardware]);
+  }, [compile, getFileOnScreen, onUploadCode, flashPhysicalHardware, allComponents, activeBoardId]);
 
   useEffect(() => {
     const onCompile = () => { void compile(); };
@@ -914,6 +944,14 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
   const [aiError, setAiError] = useState<string | null>(null);
 
   const resolvedKey = () => geminiCodeService.resolveApiKey(settings.geminiApiKey);
+  const handleStopAi = () => {
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+      aiAbortRef.current = null;
+    }
+    setAiBusy(false);
+  };
+
   const runAi = async (action: "generate" | "fix", overrideKey?: string) => {
     const key = overrideKey?.trim() || resolvedKey();
     if (!key) {
@@ -929,9 +967,14 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
       return;
     }
 
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
     setAiError(null);
     setMode(action);
     setAiBusy(true);
+    setStreamingPreview("");
     setAiResult(null);
 
     try {
@@ -940,7 +983,14 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
           prompt: prompt.trim(),
           circuitContext: contextLines,
           apiKey: key,
+          signal: controller.signal,
+          onChunk: (partial) => {
+            if (!controller.signal.aborted) {
+              setStreamingPreview(partial);
+            }
+          },
         });
+        if (controller.signal.aborted) return;
         setAiResult({
           code: generated,
           original: activeCode,
@@ -952,6 +1002,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
         let diagsToFix = diagnostics;
         if (diagsToFix.length === 0) {
           const checkRes = await compile(activeCode, active?.name || fileName, { silentToast: true });
+          if (controller.signal.aborted) return;
           if (checkRes?.diagnostics && checkRes.diagnostics.length > 0) {
             diagsToFix = checkRes.diagnostics;
           }
@@ -962,7 +1013,14 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
           diagnostics: diagsToFix,
           circuitContext: contextLines,
           apiKey: key,
+          signal: controller.signal,
+          onChunk: (partial) => {
+            if (!controller.signal.aborted) {
+              setStreamingPreview(partial);
+            }
+          },
         });
+        if (controller.signal.aborted) return;
         setAiResult({
           code: fixed.fixedCode,
           original: activeCode,
@@ -972,6 +1030,10 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
       }
       setLogs(prev => [...prev, `> [Astronia] ${action === "generate" ? "Code generation" : "Diagnostic repair"} complete. Review the suggested diff.`]);
     } catch (error) {
+      if (isGeminiAbortError(error) || controller.signal.aborted) {
+        setLogs(prev => [...prev, "> [Astronia] Generation stopped."]);
+        return;
+      }
       const isKeyErr = isGeminiApiKeyError(error);
       const message = isKeyErr
         ? "Gemini API Key Error: Your API key is missing, invalid, or expired. Please generate a new key on Google AI Studio and insert it."
@@ -987,6 +1049,9 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
         setApiKeyDraft(settings.geminiApiKey || "");
       }
     } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
       setAiBusy(false);
     }
   };
@@ -1049,6 +1114,29 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void compile(); }
   };
+  const hasBoard = useMemo(
+    () => allComponents.some((comp) => comp.type === "astronics-alpha"),
+    [allComponents]
+  );
+
+  const wiredPins = useMemo(() => {
+    const boardIds = new Set(
+      allComponents.filter((comp) => comp.type === "astronics-alpha").map((comp) => comp.id)
+    );
+    const pins = new Set<string>();
+    for (const conn of connections) {
+      if (boardIds.has(conn.from.componentId)) {
+        const p = toCanonicalBoardPinId(conn.from.pinId);
+        if (/^(D\d+|A[0-5])$/.test(p)) pins.add(p);
+      }
+      if (boardIds.has(conn.to.componentId)) {
+        const p = toCanonicalBoardPinId(conn.to.pinId);
+        if (/^(D\d+|A[0-5])$/.test(p)) pins.add(p);
+      }
+    }
+    return Array.from(pins);
+  }, [allComponents, connections]);
+
   const diff = useMemo(() => aiResult ? makeDiff(aiResult.original, aiResult.code) : [], [aiResult]);
 
   const sectionLabel: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: ".07em", color: c.muted };
@@ -1074,7 +1162,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
               <Pencil size={12} color={activeId === sketch.id ? c.green : c.muted} /><span style={{ flex: 1, fontSize: 11, fontWeight: activeId === sketch.id ? 700 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sketch.name}</span>
               <IconButton title="Rename sketch" onClick={e => { e.stopPropagation(); startRenameSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Pencil size={12} /></IconButton>
               <IconButton title="Delete sketch" onClick={e => { e.stopPropagation(); deleteSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Trash2 size={12} /></IconButton>
-              {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: "50%", background: c.green }} />}
+              {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: 2, background: c.green }} />}
             </div>)
           )}
         </div>
@@ -1096,7 +1184,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
         className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark ? "hover:bg-[#383838] active:bg-[#4a4a4a]" : "hover:bg-[#c9b7a4] active:bg-[#967d67]"}`}
         aria-label="Drag sideways to resize left panel"
       >
-        <div className={`w-0.5 h-7 rounded-full transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
+        <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
       </div>
 
       {/* Editor and console */}
@@ -1248,7 +1336,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
                       style={{
                         width: 6,
                         height: 6,
-                        borderRadius: "50%",
+                        borderRadius: 2,
                         background: c.green,
                         flexShrink: 0,
                       }}
@@ -1326,8 +1414,34 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
             </button>
           </div>
 
-          {/* Right Status */}
-          <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "0 12px", flexShrink: 0 }}>
+          {/* Right Status + Board Selector */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 12px", flexShrink: 0 }}>
+            {boards.length > 0 && (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10, color: c.muted }}>
+                <span>Board</span>
+                <select
+                  aria-label="Target Astronics Alpha Board"
+                  value={activeBoardId ?? boards[0]?.id ?? ""}
+                  onChange={(e) => onSelectBoard?.(e.target.value)}
+                  style={{
+                    height: 22,
+                    border: `1px solid ${c.line}`,
+                    borderRadius: 4,
+                    background: c.editor,
+                    color: c.text,
+                    font: `10.5px ${MONO}`,
+                    padding: "0 6px",
+                    outline: "none",
+                  }}
+                >
+                  {boards.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.id} ({b.name})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <span style={{ ...smallText, marginLeft: 4 }}>{compiling ? "Verifying…" : savedAt}</span>
           </div>
         </div>
@@ -1476,7 +1590,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
           className="w-full h-2.5 -mt-1 cursor-row-resize flex items-center justify-center group select-none relative z-30 flex-shrink-0"
           aria-label="Drag up or down to resize bottom console"
         >
-          <div className={`w-12 h-1 rounded-full transition-all duration-150 ${isDark ? "bg-white/20 group-hover:bg-white/50 group-hover:w-16" : "bg-black/20 group-hover:bg-black/50 group-hover:w-16"}`} />
+          <div className={`w-12 h-1 rounded-sm transition-all duration-150 ${isDark ? "bg-white/20 group-hover:bg-white/50 group-hover:w-16" : "bg-black/20 group-hover:bg-black/50 group-hover:w-16"}`} />
         </div>
 
         {/* Bottom console */}
@@ -1543,7 +1657,19 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
             </div>
           </div>
           {!isBottomCollapsed && activeTab === "serial" && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}><div data-tour="develop-baud" style={{ padding: "5px 14px", display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${c.line}` }}><span style={smallText}>Baud rate</span><select value={baudRate} onChange={e => setBaudRate(e.target.value)} style={{ border: `1px solid ${c.line}`, borderRadius: 2, background: c.editor, padding: "2px 5px", color: c.text, font: `10px ${FONT}` }}>{["9600", "19200", "38400", "57600", "115200"].map(v => <option key={v}>{v}</option>)}</select><button onClick={onClearSerial} style={{ marginLeft: "auto", border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear</button></div><div style={{ flex: 1, overflow: "auto", padding: "8px 14px", font: `11px/18px ${MONO}`, color: c.text }}>{serialLogs.map((line, i) => <div key={i}>{line}</div>)}<div ref={serialEndRef} /></div><form data-tour="develop-serial-input" onSubmit={sendSerial} style={{ display: "flex", gap: 6, padding: "6px 14px", borderTop: `1px solid ${c.line}` }}><input value={serialInput} onChange={e => setSerialInput(e.target.value)} placeholder="Send command to MCU…" style={{ flex: 1, minWidth: 0, height: 25, border: `1px solid ${c.line}`, background: c.editor, padding: "0 7px", font: `11px ${MONO}`, outline: "none", color: c.text }} /><ActionButton tone="neutral" type="submit">Send</ActionButton></form></div>}
-          {!isBottomCollapsed && activeTab === "scope" && <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}><OscilloscopeView pinStates={pinStates} pwmValues={pwmValues} isSimulating={isSimulating} isDark={isDark} /></div>}
+          {!isBottomCollapsed && activeTab === "scope" && (
+            <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+              <OscilloscopeView
+                pinStates={pinStates}
+                pwmValues={pwmValues}
+                isSimulating={isSimulating}
+                hasBoard={hasBoard}
+                wiredPins={wiredPins}
+                activeSketchPins={activeSketchPins}
+                isDark={isDark}
+              />
+            </div>
+          )}
         </section>
       </main>
 
@@ -1557,13 +1683,13 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
           }`}
           aria-label="Drag sideways to resize Astronia assistant panel"
         >
-          <div className={`w-0.5 h-7 rounded-full transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
+          <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
         </div>
       )}
 
       {/* Astronia assistant */}
       {rightOpen && <aside data-tour="develop-ai" style={{ width: rightPanelWidth, flex: `0 0 ${rightPanelWidth}px`, minWidth: 280, maxWidth: 540, display: "flex", flexDirection: "column", minHeight: 0, borderLeft: `1px solid ${c.line}`, background: c.panel }}>
-        <div style={{ height: 43, flex: "0 0 43px", display: "flex", alignItems: "center", gap: 8, padding: "0 11px", borderBottom: `1px solid ${c.line}` }}><strong style={{ fontSize: 11, letterSpacing: ".03em", flex: 1, color: c.text }}>ASTRONIA AI ASSISTANT</strong><span style={{ font: `10px ${MONO}`, color: c.green, border: `1px solid ${c.line}`, padding: "3px 5px", background: c.badgeBg }}>gemini-3.8-flash</span>{onToggleRightPanel && <IconButton title="Close assistant" onClick={onToggleRightPanel} style={{ border: 0, background: "transparent" }}><X size={14} /></IconButton>}</div>
+        <div style={{ height: 43, flex: "0 0 43px", display: "flex", alignItems: "center", gap: 8, padding: "0 11px", borderBottom: `1px solid ${c.line}` }}><strong style={{ fontSize: 11, letterSpacing: ".03em", flex: 1, color: c.text }}>ASTRONIA AI ASSISTANT</strong><span style={{ font: `10px ${MONO}`, color: c.green, border: `1px solid ${c.line}`, borderRadius: 4, padding: "3px 5px", background: c.badgeBg }}>{GEMINI_MODEL_CONFIG.primaryModel}</span>{onToggleRightPanel && <IconButton title="Close assistant" onClick={onToggleRightPanel} style={{ border: 0, background: "transparent" }}><X size={14} /></IconButton>}</div>
         <div data-tour="develop-ai-modes" style={{ display: "flex", padding: "9px 10px 0", gap: 0 }}><button onClick={() => setMode("generate")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, background: mode === "generate" ? c.green : c.tabInactive, color: mode === "generate" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "3px 0 0 3px" }}>Generate</button><button onClick={() => setMode("fix")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, borderLeft: 0, background: mode === "fix" ? c.green : c.tabInactive, color: mode === "fix" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "0 3px 3px 0" }}>Fix Diagnostics</button></div>
         <div data-tour="develop-ai-prompt" style={{ padding: "12px 11px 12px", display: "flex", flexDirection: "column", gap: 6 }}><div style={sectionLabel}>PROMPT</div><div style={{ position: "relative" }}><textarea id="astronia-prompt" value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
@@ -1596,9 +1722,24 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
             }
             return;
           }
-        }} placeholder={mode === "fix" ? "Describe the issue or let Astronia inspect compiler diagnostics…" : "Ask Astronia to generate code, explain a sketch, or add hardware support…"} style={{ display: "block", width: "100%", height: 260, resize: "none", boxSizing: "border-box", border: `1px solid ${c.line}`, borderRadius: 3, background: c.editor, color: c.text, outline: "none", padding: "10px 34px 10px 9px", font: `11px/17px ${FONT}` }} /><button onClick={() => void runAi(mode)} disabled={aiBusy || (mode === "generate" && !prompt.trim())} title={mode === "fix" ? "Fix diagnostics" : "Generate code"} style={{ position: "absolute", right: 6, bottom: 6, width: 27, height: 26, border: `1px solid ${c.line}`, borderRadius: 3, background: c.green, color: "white", display: "grid", placeItems: "center", cursor: "pointer" }}>{aiBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}</button></div><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", ...smallText }}><span>Enter to send · Shift+Enter for newline</span><button onClick={() => setPrompt("")} style={{ border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear prompt</button></div></div>
+        }} placeholder={mode === "fix" ? "Describe the issue or let Astronia inspect compiler diagnostics…" : "Ask Astronia to generate code, explain a sketch, or add hardware support…"} style={{ display: "block", width: "100%", height: 260, resize: "none", boxSizing: "border-box", border: `1px solid ${c.line}`, borderRadius: 3, background: c.editor, color: c.text, outline: "none", padding: "10px 34px 10px 9px", font: `11px/17px ${FONT}` }} />{aiBusy ? (
+          <button
+            type="button"
+            onClick={handleStopAi}
+            title="Stop generation"
+            aria-label="Stop generation"
+            style={{ position: "absolute", right: 6, bottom: 6, height: 26, padding: "0 8px", border: `1px solid ${isDark ? "#ef4444" : "#b91c1c"}`, borderRadius: 4, background: isDark ? "#2a1215" : "#fef2f2", color: isDark ? "#fca5a5" : "#b91c1c", display: "inline-flex", alignItems: "center", gap: 4, font: `600 10px ${FONT}`, cursor: "pointer" }}
+          >
+            <Square size={10} fill="currentColor" />
+            <span>Stop</span>
+          </button>
+        ) : (
+          <button onClick={() => void runAi(mode)} disabled={mode === "generate" && !prompt.trim()} title={mode === "fix" ? "Fix diagnostics" : "Generate code"} style={{ position: "absolute", right: 6, bottom: 6, width: 27, height: 26, border: `1px solid ${c.line}`, borderRadius: 4, background: c.green, color: "white", display: "grid", placeItems: "center", cursor: mode === "generate" && !prompt.trim() ? "not-allowed" : "pointer", opacity: mode === "generate" && !prompt.trim() ? 0.5 : 1 }}>
+            <Send size={13} />
+          </button>
+        )}</div><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", ...smallText }}><span>Enter to send · Shift+Enter for newline</span><button onClick={() => setPrompt("")} style={{ border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear prompt</button></div></div>
         <div data-tour="develop-ai-output" style={{ flex: "1 1 auto", minHeight: 90, display: "flex", flexDirection: "column", borderTop: `1px solid ${c.line}`, marginTop: 1 }}>
-          <div style={{ height: 37, flex: "0 0 37px", display: "flex", alignItems: "center", padding: "0 11px", gap: 7 }}><strong style={{ fontSize: 11, flex: 1, color: c.text }}>{(aiResult ? aiResult.kind : mode) === "generate" ? "Generated Code" : "Suggested Changes"}</strong>{aiResult && <span style={smallText}>{diff.filter(d => d.kind === "add").length} additions · {diff.filter(d => d.kind === "remove").length} removals</span>}<IconButton title="Copy generated code" disabled={!aiResult} onClick={() => { if (aiResult) void navigator.clipboard?.writeText(aiResult.code); }}><Copy size={13} /></IconButton></div>
+          <div style={{ height: 37, flex: "0 0 37px", display: "flex", alignItems: "center", padding: "0 11px", gap: 7 }}><strong style={{ fontSize: 11, flex: 1, color: c.text }}>{(aiResult ? aiResult.kind : mode) === "generate" ? "Generated Code" : "Suggested Changes"}</strong>{aiBusy && <span style={{ ...smallText, display: "inline-flex", alignItems: "center", gap: 4, color: c.green }}><Loader2 size={11} className="animate-spin" />Streaming...</span>}{aiResult && <span style={smallText}>{diff.filter(d => d.kind === "add").length} additions · {diff.filter(d => d.kind === "remove").length} removals</span>}<IconButton title="Copy generated code" disabled={!aiResult} onClick={() => { if (aiResult) void navigator.clipboard?.writeText(aiResult.code); }}><Copy size={13} /></IconButton></div>
           {aiError ? (
             <div style={{ padding: 14, background: isDark ? "#201212" : "#fdf2f2", border: `1px solid ${isDark ? "#502020" : "#f5c2c2"}`, borderRadius: 6, margin: "8px 10px", color: isDark ? "#fca5a5" : "#b91c1c", fontSize: 11 }}>
               <div style={{ fontWeight: 700, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
@@ -1670,9 +1811,13 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
                 <ActionButton tone="neutral" onClick={() => setAiResult(null)} style={{ height: 32 }}>Dismiss</ActionButton>
               </div>
             </>
+          ) : aiBusy && streamingPreview ? (
+            <pre style={{ flex: 1, minHeight: 0, overflow: "auto", margin: "0 10px 10px", padding: "10px", border: `1px solid ${c.line}`, borderRadius: 4, background: c.editor, font: `10.5px/17px ${MONO}`, color: c.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+              {streamingPreview}
+            </pre>
           ) : (
             <div style={{ flex: 1, display: "grid", placeItems: "center", padding: 16, textAlign: "center", color: c.muted, font: `10px/16px ${FONT}` }}>
-              {aiBusy ? "Astronia is generating your code with Gemini…" : "Astronia's code diff will appear here after generation."}
+              {aiBusy ? "Waiting for Gemini stream..." : "Astronia's code diff will appear here after generation."}
             </div>
           )}
         </div>
@@ -1680,7 +1825,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
 
       {apiKeyDialog && (
         <div style={{ position: "fixed", inset: 0, zIndex: 1000, display: "grid", placeItems: "center", background: isDark ? "rgba(0,0,0,.75)" : "rgba(39,31,23,.32)" }}>
-          <div style={{ width: 440, maxWidth: "calc(100vw - 32px)", padding: 22, border: `1px solid ${c.line}`, borderRadius: 8, background: c.panel, boxShadow: isDark ? "0 20px 50px rgba(0,0,0,.8)" : "0 20px 40px rgba(0,0,0,.2)" }}>
+          <div style={{ width: 440, maxWidth: "calc(100vw - 32px)", padding: 22, border: `1px solid ${c.line}`, borderRadius: 6, background: c.panel, boxShadow: isDark ? "0 20px 50px rgba(0,0,0,.8)" : "0 20px 40px rgba(0,0,0,.2)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
               <strong style={{ fontSize: 14, flex: 1, color: c.text }}>Insert Gemini API Key</strong>
               <IconButton title="Close" onClick={() => setApiKeyDialog(false)}><X size={14} /></IconButton>

@@ -78,13 +78,9 @@ export const ProfilePageModal: React.FC<ProfilePageModalProps> = ({
         className="relative w-full max-w-2xl bg-[#0b111e] border border-[#1b283f] rounded-3xl p-6 sm:p-8 shadow-2xl text-slate-100 my-auto"
         onClick={(e) => e.stopPropagation()}
         style={{
-          boxShadow: "0 30px 80px -20px rgba(0, 0, 0, 0.95), 0 0 50px rgba(14, 165, 233, 0.15)",
+          boxShadow: "0 20px 50px rgba(0, 0, 0, 0.85)",
         }}
       >
-        {/* Decorative ambient gradients */}
-        <div className="absolute top-0 right-0 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-
         {/* Close button */}
         <button
           type="button"
@@ -100,7 +96,7 @@ export const ProfilePageModal: React.FC<ProfilePageModalProps> = ({
           <div>
             <div className="flex items-center gap-2 mb-1.5">
               <AstroniaLogo size="sm" showWordmark={true} />
-              <span className="text-[10px] font-bold tracking-wider px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase">
+              <span className="text-[10px] font-bold tracking-wider px-2 py-0.5 rounded bg-slate-900 text-cyan-400 border border-white/10 uppercase">
                 Profile Settings
               </span>
             </div>
@@ -196,7 +192,7 @@ export const ProfilePageModal: React.FC<ProfilePageModalProps> = ({
                   }`}
                 >
                   <span
-                    className={`w-4 h-4 rounded-full bg-gradient-to-br ${p.bg} inline-block`}
+                    className={`w-4 h-4 rounded-sm bg-gradient-to-br ${p.bg} inline-block`}
                   />
                   <span>{p.label}</span>
                 </button>

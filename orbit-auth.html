@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — ORBIT | Astronics</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      accent-color: #f97316;
+      scrollbar-color: rgba(255, 255, 255, 0.24) #000000;
+
+      --bg-base: #000000;
+      --bg-surface: #0a0a0a;
+      --bg-card: #111111;
+      --bg-raised: #1a1a1a;
+      --border-subtle: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #f97316;
+      --accent-soft: #fb923c;
+      --accent-deep: #ea580c;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-display: 'Space Grotesk', 'Inter', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+      background-size: 64px 64px;
+      display: flex;
+      flex-direction: column;
+      overflow-x: clip;
+    }
+
+    ::selection { background: var(--accent); color: #000000; }
+
+    :where(a:any-link, button, input, select, [tabindex]):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* ================= STARFIELD & SHOOTING STARS ================= */
+    .starfield {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .bg-star {
+      position: absolute;
+      border-radius: 1px;
+      background: #ffffff;
+      opacity: 0.25;
+    }
+
+    .bg-star.orange { background: var(--accent-soft); }
+
+    .shooting-star {
+      position: absolute;
+      width: 110px;
+      height: 1.5px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.75) 70%, var(--accent-soft));
+      opacity: 0;
+      transform: rotate(32deg);
+      transform-origin: left center;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes star-twinkle {
+        0%, 100% { opacity: 0.14; transform: scale(1); }
+        50% { opacity: 0.65; transform: scale(1.25); }
+      }
+      @keyframes shoot-across {
+        0% { transform: translate3d(0, 0, 0) rotate(32deg); opacity: 0; }
+        6% { opacity: 0.9; }
+        28% { transform: translate3d(420px, 260px, 0) rotate(32deg); opacity: 0; }
+        100% { transform: translate3d(420px, 260px, 0) rotate(32deg); opacity: 0; }
+      }
+      @keyframes hex-trace {
+        to { stroke-dashoffset: -48; }
+      }
+      @keyframes hex-float {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-6px); }
+      }
+      @keyframes panel-in {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes card-enter {
+        from { opacity: 0; transform: translateY(18px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      .bg-star { animation: star-twinkle 4s ease-in-out infinite; }
+      .shooting-star { animation: shoot-across 9s cubic-bezier(0.2, 0.6, 0.4, 1) infinite; }
+      .hex-trace-anim { stroke-dasharray: 8 8; animation: hex-trace 2.2s linear infinite; }
+      .hex-board-float { animation: hex-float 6s ease-in-out infinite; }
+      .auth-card { animation: card-enter 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+      .panel-anim { animation: panel-in 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+    }
+
+    /* ================= HEADER ================= */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: 60px;
+      background: rgba(0, 0, 0, 0.86);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .header-inner {
+      max-width: 1160px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-primary);
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.08em;
+    }
+
+    .brand-link svg {
+      transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .brand-link:hover svg { transform: rotate(60deg); }
+
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+    }
+    .back-link:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      background: var(--bg-raised);
+    }
+
+    /* ================= MAIN AUTH LAYOUT ================= */
+    main {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 28px 56px;
+    }
+
+    .auth-shell {
+      width: 100%;
+      max-width: 1120px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+      gap: 48px;
+      align-items: center;
+    }
+
+    /* Left Hexagonal Brand & Hardware Showcase */
+    .auth-showcase {
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .eyebrow-badge {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0;
+      background: transparent;
+      border: none;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .showcase-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: clamp(2.1rem, 3.6vw, 3rem);
+      font-weight: 700;
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+      text-wrap: balance;
+    }
+
+    .showcase-h1 span { color: var(--accent); }
+
+    .showcase-lead {
+      margin: 0;
+      max-width: 46ch;
+      color: var(--text-secondary);
+      font-size: 14.5px;
+      line-height: 1.65;
+    }
+
+    /* Hexagonal Alpha Schematic Illustration */
+    .hex-schematic-box {
+      position: relative;
+      padding: 20px;
+      background: linear-gradient(145deg, rgba(17,17,17,0.9), rgba(10,10,10,0.96));
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      display: grid;
+      grid-template-columns: 180px minmax(0, 1fr);
+      gap: 20px;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .hex-schematic-box::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      pointer-events: none;
+    }
+
+    .hex-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hex-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .hex-bullet {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      margin-top: 1px;
+      color: var(--accent);
+    }
+
+    /* Right Auth Card */
+    .auth-card {
+      background: linear-gradient(145deg, rgba(17,17,17,0.96), rgba(10,10,10,0.99));
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      position: relative;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+
+    .auth-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      pointer-events: none;
+    }
+
+    .auth-tabs {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      margin-bottom: 22px;
+    }
+
+    .auth-tab-indicator {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: calc(50% - 7px);
+      height: 36px;
+      background: var(--accent);
+      border-radius: var(--radius-sm);
+      pointer-events: none;
+      z-index: 0;
+      transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    .auth-tabs[data-mode="signup"] .auth-tab-indicator {
+      transform: translateX(calc(100% + 6px));
+    }
+
+    .auth-tab {
+      position: relative;
+      z-index: 1;
+      height: 36px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: color 240ms ease;
+    }
+
+    .auth-tab:hover { color: var(--text-primary); }
+
+    .auth-tab[aria-selected="true"] {
+      color: #000000;
+    }
+
+    .auth-panels-viewport {
+      position: relative;
+      overflow: hidden;
+      transition: height 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: height;
+    }
+
+    .auth-panel {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 260ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
+    }
+
+    #panel-login { transform: translate3d(-20px, 0, 0); }
+    #panel-signup { transform: translate3d(20px, 0, 0); }
+
+    .auth-panel.is-active {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) !important;
+      pointer-events: auto;
+    }
+
+    .auth-title {
+      margin: 0 0 6px;
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .auth-sub {
+      margin: 0 0 20px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .form-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .field-link {
+      font-size: 12px;
+      color: var(--accent-soft);
+      text-decoration: none;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+    }
+    .field-link:hover { text-decoration: underline; }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .form-input,
+    .form-select {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      transition: border-color 160ms ease, background-color 160ms ease;
+    }
+
+    .form-input::placeholder { color: var(--text-muted); }
+
+    .form-input:hover,
+    .form-select:hover { border-color: var(--border-strong); }
+
+    .form-input:focus,
+    .form-select:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: #050505;
+    }
+
+    .pw-toggle {
+      position: absolute;
+      right: 8px;
+      height: 26px;
+      padding: 0 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+    .pw-toggle:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+    /* 6-Hexagon Password Strength Meter */
+    .hex-strength-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .hex-pips {
+      display: inline-flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .hex-pip {
+      width: 12px;
+      height: 12px;
+      color: rgba(255, 255, 255, 0.14);
+      transition: color 180ms ease, transform 180ms ease;
+    }
+    .hex-pip.on {
+      color: var(--accent);
+      transform: scale(1.08);
+    }
+
+    .strength-label {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .check-row input {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .btn-submit {
+      width: 100%;
+      height: 42px;
+      margin-top: 4px;
+      background: #ffffff;
+      color: #000000;
+      border: none;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background-color 160ms ease, transform 160ms ease;
+    }
+    .btn-submit:hover { background: #e2e8f0; transform: translateY(-1px); }
+
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 18px 0;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+    }
+    .divider::before,
+    .divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border-subtle);
+    }
+
+    .oauth-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .btn-oauth {
+      height: 38px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: border-color 160ms ease, background-color 160ms ease;
+    }
+    .btn-oauth:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-raised);
+    }
+
+    .status-banner {
+      margin-top: 14px;
+      padding: 12px 14px;
+      background: rgba(249, 115, 22, 0.1);
+      border: 1px solid rgba(249, 115, 22, 0.32);
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      color: #fed7aa;
+      display: none;
+    }
+    .status-banner.show { display: block; }
+
+    @media (max-width: 960px) {
+      .auth-shell { grid-template-columns: 1fr; max-width: 480px; gap: 28px; }
+      .hex-schematic-box { grid-template-columns: 1fr; text-align: center; justify-items: center; }
+    }
+
+    @media (max-width: 520px) {
+      .auth-card { padding: 20px; }
+      .oauth-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="starfield" id="starfield" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="orbit-landing.html" class="brand-link">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="1.7" fill="rgba(249,115,22,0.08)"/>
+          <circle cx="12" cy="12" r="3.2" stroke="var(--accent)" stroke-width="1.6"/>
+          <circle cx="17" cy="8.5" r="1.4" fill="var(--accent)"/>
+        </svg>
+        <span>ORBIT</span>
+      </a>
+
+      <a href="orbit-landing.html" class="back-link">&larr; Back to ORBIT</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="auth-shell">
+      <!-- Left Column: Hexagonal Hardware Showcase -->
+      <section class="auth-showcase" aria-labelledby="auth-hero-title">
+        <span class="eyebrow-badge">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="2.2"/>
+          </svg>
+          ASTRONICS CLOUD BENCH
+        </span>
+
+        <h1 id="auth-hero-title" class="showcase-h1">
+          Prototype in one tab.<br>
+          <span>Sync your bench.</span>
+        </h1>
+
+        <p class="showcase-lead">
+          Save your 2D circuits, AVR C++ firmware, and 3D Astronics Alpha builds across devices, or publish verified starters to the community showcase.
+        </p>
+
+        <div class="hex-schematic-box">
+          <!-- Hexagonal Astronics Alpha SVG with Animated Signal Traces -->
+          <svg class="hex-board-float" width="176" height="176" viewBox="0 0 180 180" fill="none" aria-hidden="true">
+            <!-- Outer Hexagonal PCB -->
+            <polygon points="90,12 158,51 158,129 90,168 22,129 22,51" fill="#080808" stroke="rgba(255,255,255,0.22)" stroke-width="1.8" stroke-linejoin="round"/>
+            <polygon points="90,22 149,56 149,124 90,158 31,124 31,56" fill="none" stroke="rgba(249,115,22,0.22)" stroke-width="1" stroke-dasharray="4 4"/>
+            <!-- Animated Traces -->
+            <path d="M50,65 L74,65 L82,76" stroke="var(--accent)" stroke-width="1.6" class="hex-trace-anim"/>
+            <path d="M130,65 L106,65 L98,76" stroke="rgba(255,255,255,0.4)" stroke-width="1.4" class="hex-trace-anim"/>
+            <path d="M50,115 L74,115 L82,104" stroke="rgba(255,255,255,0.4)" stroke-width="1.4" class="hex-trace-anim"/>
+            <path d="M130,115 L106,115 L98,104" stroke="var(--accent)" stroke-width="1.6" class="hex-trace-anim"/>
+            <!-- Center MCU Hex Core -->
+            <polygon points="90,64 112,77 112,103 90,116 68,103 68,77" fill="#141414" stroke="#ffffff" stroke-width="1.6"/>
+            <text x="90" y="93" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="9" font-weight="600" text-anchor="middle">ALPHA</text>
+            <!-- 6 Hex Corner Pins -->
+            <circle cx="90" cy="22" r="3" fill="var(--accent)"/>
+            <circle cx="149" cy="56" r="2.5" fill="#94a3b8"/>
+            <circle cx="149" cy="124" r="3" fill="var(--accent)"/>
+            <circle cx="90" cy="158" r="2.5" fill="#94a3b8"/>
+            <circle cx="31" cy="124" r="2.5" fill="#94a3b8"/>
+            <circle cx="31" cy="56" r="3" fill="var(--accent)"/>
+          </svg>
+
+          <ul class="hex-list" role="list">
+            <li>
+              <svg class="hex-bullet" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" stroke="currentColor" stroke-width="2" fill="rgba(249,115,22,0.12)"/>
+              </svg>
+              <span>Cloud sync for your last circuits, breadboard wiring, and custom sketches</span>
+            </li>
+            <li>
+              <svg class="hex-bullet" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" stroke="currentColor" stroke-width="2" fill="rgba(249,115,22,0.12)"/>
+              </svg>
+              <span>Direct Web Serial STK500v1 flashing to physical Astronics Alpha boards</span>
+            </li>
+            <li>
+              <svg class="hex-bullet" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" stroke="currentColor" stroke-width="2" fill="rgba(249,115,22,0.12)"/>
+              </svg>
+              <span>Local-first storage — your projects stay accessible even offline</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Right Column: Auth Card -->
+      <section class="auth-card" aria-label="Account authentication">
+        <div class="auth-tabs" id="auth-tabs" data-mode="login" role="tablist" aria-label="Authentication mode">
+          <span class="auth-tab-indicator" aria-hidden="true"></span>
+          <button type="button" role="tab" class="auth-tab" id="tab-login" aria-selected="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="2"/>
+            </svg>
+            Log in
+          </button>
+          <button type="button" role="tab" class="auth-tab" id="tab-signup" aria-selected="false">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="currentColor" stroke-width="2"/>
+              <path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2"/>
+            </svg>
+            Sign up
+          </button>
+        </div>
+
+        <div class="auth-panels-viewport" id="auth-panels-viewport">
+        <!-- Panel 1: Log In -->
+        <div role="tabpanel" id="panel-login" aria-labelledby="tab-login" class="auth-panel is-active">
+          <h2 class="auth-title">Welcome back</h2>
+          <p class="auth-sub">Sign in to access your saved ORBIT workspaces.</p>
+
+          <form class="form-stack" id="login-form">
+            <div class="field-group">
+              <label class="field-label" for="login-email">Email address</label>
+              <input class="form-input" id="login-email" type="email" placeholder="engineer@astronics.io" required autocomplete="email">
+            </div>
+
+            <div class="field-group">
+              <div class="field-row">
+                <label class="field-label" for="login-password">Password</label>
+                <button type="button" class="field-link" id="forgot-btn">Forgot password?</button>
+              </div>
+              <div class="input-wrap">
+                <input class="form-input" id="login-password" type="password" placeholder="Enter your password" required autocomplete="current-password" style="padding-right:64px;">
+                <button type="button" class="pw-toggle" data-target="login-password">SHOW</button>
+              </div>
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" checked>
+              <span>Keep me signed in on this browser</span>
+            </label>
+
+            <button type="submit" class="btn-submit">Sign in to Studio &rarr;</button>
+          </form>
+        </div>
+
+        <!-- Panel 2: Sign Up -->
+        <div role="tabpanel" id="panel-signup" aria-labelledby="tab-signup" class="auth-panel" aria-hidden="true" inert>
+          <h2 class="auth-title">Create your account</h2>
+          <p class="auth-sub">Start wiring, simulating, and flashing Astronics Alpha boards.</p>
+
+          <form class="form-stack" id="signup-form">
+            <div class="field-group">
+              <label class="field-label" for="signup-name">Full name</label>
+              <input class="form-input" id="signup-name" type="text" placeholder="Atharv Sharma" required autocomplete="name">
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-email">Email address</label>
+              <input class="form-input" id="signup-email" type="email" placeholder="you@domain.com" required autocomplete="email">
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-role">Primary focus</label>
+              <select class="form-select" id="signup-role">
+                <option value="engineer">Embedded &amp; Firmware Engineer</option>
+                <option value="maker">Hardware Maker / Prototyper</option>
+                <option value="student">Student / Educator</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-password">Password</label>
+              <div class="input-wrap">
+                <input class="form-input" id="signup-password" type="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password" style="padding-right:64px;">
+                <button type="button" class="pw-toggle" data-target="signup-password">SHOW</button>
+              </div>
+              <div class="hex-strength-row">
+                <div class="hex-pips" id="hex-pips" aria-hidden="true">
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                  <svg class="hex-pip" viewBox="0 0 16 16"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5" fill="currentColor"/></svg>
+                </div>
+                <span class="strength-label" id="strength-label">Enter password</span>
+              </div>
+            </div>
+
+            <button type="submit" class="btn-submit">Create ORBIT account &rarr;</button>
+          </form>
+        </div>
+        </div>
+
+        <div class="divider">or continue with</div>
+
+        <div class="oauth-grid">
+          <button type="button" class="btn-oauth" data-provider="Google">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"/></svg>
+            Google
+          </button>
+          <button type="button" class="btn-oauth" data-provider="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.288-.6-1.175-1.025-1.413-.35-.187-.85-.65-.013-.662.788-.013 1.35.725 1.538 1.025.9 1.512 2.338 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.688-.1-.25-.45-1.275.1-2.65 0 0 .837-.262 2.75 1.026a9.28 9.28 0 0 1 2.5-.338c.85 0 1.7.112 2.5.337 1.912-1.3 2.75-1.024 2.75-1.024.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z"/></svg>
+            GitHub
+          </button>
+        </div>
+
+        <div class="status-banner" id="auth-status" role="status" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // 1. Starfield & Shooting Stars
+    if (!reducedMotion) {
+      const starfield = document.getElementById('starfield');
+      for (let i = 0; i < 65; i++) {
+        const s = document.createElement('div');
+        s.className = i % 7 === 0 ? 'bg-star orange' : 'bg-star';
+        const size = i % 4 === 0 ? 2.2 : 1.4;
+        s.style.width = size + 'px';
+        s.style.height = size + 'px';
+        s.style.left = (Math.random() * 100).toFixed(2) + '%';
+        s.style.top = (Math.random() * 100).toFixed(2) + '%';
+        s.style.animationDelay = (Math.random() * 5).toFixed(2) + 's';
+        s.style.animationDuration = (3 + Math.random() * 4).toFixed(2) + 's';
+        starfield.appendChild(s);
+      }
+      for (let i = 0; i < 5; i++) {
+        const sh = document.createElement('div');
+        sh.className = 'shooting-star';
+        sh.style.left = (5 + Math.random() * 65).toFixed(1) + '%';
+        sh.style.top = (4 + Math.random() * 55).toFixed(1) + '%';
+        sh.style.animationDelay = (i * 2.4 + Math.random() * 1.5).toFixed(2) + 's';
+        sh.style.animationDuration = (7 + Math.random() * 5).toFixed(2) + 's';
+        starfield.appendChild(sh);
+      }
+    }
+
+    // 2. Log in / Sign up Tabs (buttery-smooth sliding indicator + height morph + crossfade)
+    const authTabs = document.getElementById('auth-tabs');
+    const tabLogin = document.getElementById('tab-login');
+    const tabSignup = document.getElementById('tab-signup');
+    const panelLogin = document.getElementById('panel-login');
+    const panelSignup = document.getElementById('panel-signup');
+    const panelsViewport = document.getElementById('auth-panels-viewport');
+    const statusBanner = document.getElementById('auth-status');
+
+    function syncViewportHeight(activePanel) {
+      panelsViewport.style.height = activePanel.scrollHeight + 'px';
+    }
+
+    function setAuthMode(mode) {
+      const isLogin = mode === 'login';
+      authTabs.dataset.mode = mode;
+      tabLogin.setAttribute('aria-selected', String(isLogin));
+      tabSignup.setAttribute('aria-selected', String(!isLogin));
+
+      panelLogin.classList.toggle('is-active', isLogin);
+      panelSignup.classList.toggle('is-active', !isLogin);
+      panelLogin.setAttribute('aria-hidden', String(!isLogin));
+      panelSignup.setAttribute('aria-hidden', String(isLogin));
+      panelLogin.inert = !isLogin;
+      panelSignup.inert = isLogin;
+
+      syncViewportHeight(isLogin ? panelLogin : panelSignup);
+      statusBanner.classList.remove('show');
+    }
+
+    syncViewportHeight(panelLogin);
+    window.addEventListener('resize', () => {
+      syncViewportHeight(authTabs.dataset.mode === 'login' ? panelLogin : panelSignup);
+    });
+
+    tabLogin.addEventListener('click', () => setAuthMode('login'));
+    tabSignup.addEventListener('click', () => setAuthMode('signup'));
+
+    // 3. Password Show / Hide Toggle
+    document.querySelectorAll('.pw-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.dataset.target);
+        const hidden = input.type === 'password';
+        input.type = hidden ? 'text' : 'password';
+        btn.textContent = hidden ? 'HIDE' : 'SHOW';
+      });
+    });
+
+    // 4. Hexagonal Password Strength Meter
+    const signupPw = document.getElementById('signup-password');
+    const hexPips = Array.from(document.querySelectorAll('#hex-pips .hex-pip'));
+    const strengthLabel = document.getElementById('strength-label');
+
+    signupPw.addEventListener('input', () => {
+      const val = signupPw.value;
+      let score = 0;
+      if (val.length >= 4) score++;
+      if (val.length >= 8) score++;
+      if (val.length >= 12) score++;
+      if (/[A-Z]/.test(val)) score++;
+      if (/[0-9]/.test(val)) score++;
+      if (/[^A-Za-z0-9]/.test(val)) score++;
+
+      hexPips.forEach((pip, i) => pip.classList.toggle('on', i < score));
+      const labels = ['Enter password', 'Weak', 'Fair', 'Moderate', 'Good', 'Strong', 'Maximum'];
+      strengthLabel.textContent = val.length === 0 ? labels[0] : labels[score];
+    });
+
+    // 5. Form & OAuth Feedback
+    function showStatus(msg) {
+      statusBanner.textContent = msg;
+      statusBanner.classList.add('show');
+    }
+
+    document.getElementById('login-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value.trim();
+      showStatus(`Signed in as ${email}. Redirecting to ORBIT Studio...`);
+    });
+
+    document.getElementById('signup-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('signup-name').value.trim();
+      showStatus(`Account created for ${name}. Welcome to ORBIT.`);
+    });
+
+    document.getElementById('forgot-btn').addEventListener('click', () => {
+      const email = document.getElementById('login-email').value.trim();
+      showStatus(email
+        ? `Password reset link prepared for ${email}.`
+        : 'Enter your email address above, then click Forgot password.');
+    });
+
+    document.querySelectorAll('.btn-oauth').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        showStatus(`Connecting to ${btn.dataset.provider} OAuth for ORBIT...`);
+      });
+    });
+  </script>
+</body>
+</html>

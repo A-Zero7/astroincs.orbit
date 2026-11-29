@@ -3,15 +3,20 @@
  * Provides real-time electrical signal telemetry, sampling, and bus decoupling.
  */
 
-export type SignalSourceType = 'pin' | 'net' | 'component' | 'virtual';
+export type SignalSourceType = 'pin' | 'net' | 'component' | 'virtual' | 'serial';
 
-export type SignalUnit = 'V' | 'A' | 'state' | 'Hz' | 'percent';
+export type SignalUnit = 'V' | 'A' | 'state' | 'Hz' | 'percent' | 'raw';
 
 export interface SignalSample {
   timestampUs: number; // Virtual simulation microsecond timestamp
   value: number;       // Analog value (Volts or Amperes or state 0/1)
   rawState?: 'HIGH' | 'LOW' | 'HIGH_IMPEDANCE' | 'PWM' | undefined;
   dutyCycle?: number | undefined;  // 0 - 100 for PWM
+}
+
+export interface SerialPlotPoint {
+  timestampMs: number;
+  values: Record<string, number>;
 }
 
 export interface SignalTelemetry {
@@ -40,3 +45,4 @@ export interface TriggerConfig {
 
 export type SignalListener = (sourceId: string, sample: SignalSample) => void;
 export type SignalBatchListener = (batch: Map<string, SignalSample>) => void;
+export type SerialPlotListener = (point: SerialPlotPoint) => void;

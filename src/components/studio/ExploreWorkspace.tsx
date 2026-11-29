@@ -373,9 +373,9 @@ export const ExploreWorkspace: React.FC<ExploreWorkspaceProps> = ({
               <div className="flex items-center gap-2">
                 <span
                   title={item.active ? "Active" : "Inactive"}
-                  className={`w-1.5 h-1.5 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-[2px] ${
                     item.active
-                      ? "bg-emerald-400 shadow-[0_0_6px_#10b981]"
+                      ? "bg-emerald-400"
                       : "bg-zinc-600"
                   }`}
                 />

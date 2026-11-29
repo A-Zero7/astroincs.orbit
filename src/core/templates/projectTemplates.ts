@@ -1,4 +1,5 @@
 import type { CircuitComponent, CircuitConnection } from "../types/circuit";
+import { routeTemplateConnections } from "./templateRouting";
 
 export interface ProjectPreset {
   id: string;
@@ -51,7 +52,7 @@ const PRESET_ROVER: ProjectPreset = {
       type: "dc-motor",
       name: "Left Traction Motor (M1)",
       x: 540,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: { orientation: "horizontal", ratedVoltage: 5, rpm: 8200 },
     },
@@ -60,7 +61,7 @@ const PRESET_ROVER: ProjectPreset = {
       type: "dc-motor",
       name: "Right Traction Motor (M2)",
       x: 740,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: { orientation: "horizontal", ratedVoltage: 5, rpm: 8200 },
     },
@@ -69,7 +70,7 @@ const PRESET_ROVER: ProjectPreset = {
       type: "battery-9v",
       name: "9V Battery Power Pack",
       x: 640,
-      y: 350,
+      y: 360,
       rotation: 0,
       properties: { voltage: 9 },
     },
@@ -299,7 +300,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "resistor",
       name: "220Ω Red Resistor",
       x: 680,
-      y: 70,
+      y: 80,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -309,7 +310,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "led",
       name: "Yellow Signal LED",
       x: 540,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: { color: "yellow" },
     },
@@ -318,7 +319,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "resistor",
       name: "220Ω Yellow Resistor",
       x: 680,
-      y: 220,
+      y: 240,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -328,7 +329,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "led",
       name: "Green Signal LED",
       x: 540,
-      y: 340,
+      y: 360,
       rotation: 0,
       properties: { color: "green" },
     },
@@ -337,7 +338,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "resistor",
       name: "220Ω Green Resistor",
       x: 680,
-      y: 370,
+      y: 400,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -347,7 +348,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "push-button",
       name: "Pedestrian Crossing Button",
       x: 540,
-      y: 490,
+      y: 520,
       rotation: 0,
       properties: { normallyOpen: true },
     },
@@ -356,7 +357,7 @@ const PRESET_TRAFFIC: ProjectPreset = {
       type: "resistor",
       name: "10kΩ Pull-down Resistor",
       x: 680,
-      y: 510,
+      y: 540,
       rotation: 0,
       properties: { resistance: 10000 },
     },
@@ -365,8 +366,8 @@ const PRESET_TRAFFIC: ProjectPreset = {
       id: "buzzer-crosswalk",
       type: "buzzer",
       name: "Crosswalk Audio Buzzer",
-      x: 850,
-      y: 230,
+      x: 860,
+      y: 220,
       rotation: 0,
       properties: { frequency: 1800 },
     },
@@ -574,7 +575,7 @@ const PRESET_WEATHER: ProjectPreset = {
       type: "dht11",
       name: "DHT11 Climate Sensor",
       x: 540,
-      y: 50,
+      y: 40,
       rotation: 0,
       properties: { temperature: 24, humidity: 55 },
     },
@@ -582,8 +583,8 @@ const PRESET_WEATHER: ProjectPreset = {
       id: "res-dht-pullup",
       type: "resistor",
       name: "10kΩ Pull-up Resistor",
-      x: 670,
-      y: 70,
+      x: 680,
+      y: 60,
       rotation: 0,
       properties: { resistance: 10000 },
     },
@@ -592,7 +593,7 @@ const PRESET_WEATHER: ProjectPreset = {
       type: "oled",
       name: "128x64 OLED Telemetry Display",
       x: 540,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: {
         textRow1: "Temp: 24.2 C",
@@ -605,8 +606,8 @@ const PRESET_WEATHER: ProjectPreset = {
       id: "led-weather-status",
       type: "led",
       name: "Telemetry Heartbeat LED",
-      x: 770,
-      y: 190,
+      x: 780,
+      y: 200,
       rotation: 0,
       properties: { color: "green" },
     },
@@ -614,8 +615,8 @@ const PRESET_WEATHER: ProjectPreset = {
       id: "res-weather-led",
       type: "resistor",
       name: "220Ω Beacon Resistor",
-      x: 770,
-      y: 350,
+      x: 780,
+      y: 360,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -708,6 +709,9 @@ const PRESET_WEATHER: ProjectPreset = {
 // =========================================================================
 
 #include <Wire.h>
+#include <Adafruit_SSD1306.h>
+
+Adafruit_SSD1306 display(128, 64);
 
 const int PIN_DHT = 2;
 const int PIN_HEARTBEAT = 13;
@@ -717,11 +721,13 @@ void setup() {
   pinMode(PIN_HEARTBEAT, OUTPUT);
 
   Wire.begin();
-  display.clear();
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.clearDisplay();
   display.setCursor(0, 0);
-  display.print("ORBIT WEATHER");
+  display.println("ORBIT WEATHER");
   display.setCursor(0, 1);
-  display.print("Temp: 24C H: 55%");
+  display.println("Temp: 24C H: 55%");
+  display.display();
   Serial.begin(115200);
 
   Serial.println("=================================================");
@@ -738,17 +744,18 @@ void loop() {
   float temperature = 24.2 + (adcVal * 0.005);
   float humidity = 55.0 + ((millis() / 5000) % 5);
 
-  display.clear();
+  display.clearDisplay();
   display.setCursor(0, 0);
-  display.print("ORBIT WEATHER");
+  display.println("ORBIT WEATHER");
   display.setCursor(0, 1);
-  display.print("Temp: 24.2C 55%");
+  display.println("Temp: 24.2C 55%");
+  display.display();
 
-  Serial.print("{\"telemetry\":{\"temperature_c\":");
+  Serial.print("{\\"telemetry\\":{\\"temperature_c\\":");
   Serial.print(temperature, 1);
-  Serial.print(",\"humidity_rh\":");
+  Serial.print(",\\"humidity_rh\\":");
   Serial.print(humidity, 1);
-  Serial.print(",\"status\":\"OPTIMAL\",\"timestamp_ms\":");
+  Serial.print(",\\"status\\":\\"OPTIMAL\\",\\"timestamp_ms\\":");
   Serial.print(millis());
   Serial.println("}}");
 
@@ -790,7 +797,7 @@ const PRESET_THEREMIN: ProjectPreset = {
       id: "res-ldr-divider",
       type: "resistor",
       name: "10kΩ Divider Resistor",
-      x: 670,
+      x: 680,
       y: 80,
       rotation: 0,
       properties: { resistance: 10000 },
@@ -818,7 +825,7 @@ const PRESET_THEREMIN: ProjectPreset = {
       type: "resistor",
       name: "220Ω Current Resistor",
       x: 680,
-      y: 350,
+      y: 360,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -1221,7 +1228,7 @@ const PRESET_MOTOR: ProjectPreset = {
       type: "dc-motor",
       name: "High-Torque DC TT Motor",
       x: 540,
-      y: 50,
+      y: 40,
       rotation: 0,
       properties: { ratedVoltage: 5, rpm: 6000 },
     },
@@ -1230,7 +1237,7 @@ const PRESET_MOTOR: ProjectPreset = {
       type: "slide-switch",
       name: "Drive Enable Switch",
       x: 720,
-      y: 70,
+      y: 60,
       rotation: 0,
       properties: { state: "left" },
     },
@@ -1239,7 +1246,7 @@ const PRESET_MOTOR: ProjectPreset = {
       type: "potentiometer",
       name: "Throttle Speed Dial",
       x: 540,
-      y: 210,
+      y: 200,
       rotation: 0,
       properties: { resistance: 10000, value: 650 },
     },
@@ -1247,8 +1254,8 @@ const PRESET_MOTOR: ProjectPreset = {
       id: "led-motor-throttle",
       type: "led",
       name: "Motor Speed Indicator",
-      x: 700,
-      y: 210,
+      x: 720,
+      y: 200,
       rotation: 0,
       properties: { color: "blue" },
     },
@@ -1256,8 +1263,8 @@ const PRESET_MOTOR: ProjectPreset = {
       id: "res-motor-led",
       type: "resistor",
       name: "220Ω Limiting Resistor",
-      x: 700,
-      y: 370,
+      x: 720,
+      y: 360,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -1276,7 +1283,7 @@ const PRESET_MOTOR: ProjectPreset = {
       to: { componentId: "alpha-motor-core", pinId: "GND_BOT" },
       color: "#1e293b",
     },
-    // Slide Switch: 5V -> Terminal 1, Common -> D2
+    // Slide Switch: 5V -> Terminal 1, Common -> D2, Terminal 2 -> GND
     {
       id: "conn-mot-sw-pwr",
       from: { componentId: "alpha-motor-core", pinId: "5V" },
@@ -1288,6 +1295,12 @@ const PRESET_MOTOR: ProjectPreset = {
       from: { componentId: "switch-motor-enable", pinId: "common" },
       to: { componentId: "alpha-motor-core", pinId: "D2" },
       color: "#38bdf8",
+    },
+    {
+      id: "conn-mot-sw-gnd",
+      from: { componentId: "switch-motor-enable", pinId: "terminal2" },
+      to: { componentId: "alpha-motor-core", pinId: "GND_BOT" },
+      color: "#1e293b",
     },
     // Potentiometer Throttle: 5V -> Terminal 1, Wiper -> A0, Terminal 2 -> GND
     {
@@ -1426,7 +1439,7 @@ const PRESET_DRONE: ProjectPreset = {
       type: "dc-motor",
       name: "M3 Rear-Left Rotor (CCW)",
       x: 540,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: { orientation: "vertical", facing: "up", vertical: true, ratedVoltage: 5, rpm: 9500 },
     },
@@ -1436,7 +1449,7 @@ const PRESET_DRONE: ProjectPreset = {
       type: "dc-motor",
       name: "M4 Rear-Right Rotor (CW)",
       x: 720,
-      y: 190,
+      y: 200,
       rotation: 0,
       properties: { orientation: "vertical", facing: "up", vertical: true, ratedVoltage: 5, rpm: 9500 },
     },
@@ -1446,7 +1459,7 @@ const PRESET_DRONE: ProjectPreset = {
       type: "slide-switch",
       name: "Flight Arming Switch",
       x: 540,
-      y: 350,
+      y: 360,
       rotation: 0,
       properties: { state: "left" },
     },
@@ -1456,7 +1469,7 @@ const PRESET_DRONE: ProjectPreset = {
       type: "led",
       name: "Armed Beacon LED",
       x: 680,
-      y: 340,
+      y: 360,
       rotation: 0,
       properties: { color: "green" },
     },
@@ -1465,8 +1478,8 @@ const PRESET_DRONE: ProjectPreset = {
       id: "res-drone-led",
       type: "resistor",
       name: "220Ω Beacon Resistor",
-      x: 810,
-      y: 360,
+      x: 820,
+      y: 380,
       rotation: 0,
       properties: { resistance: 220 },
     },
@@ -1524,7 +1537,7 @@ const PRESET_DRONE: ProjectPreset = {
       to: { componentId: "alpha-drone-core", pinId: "PWR_GND_5" },
       color: "#1e293b",
     },
-    // Switch: PWR_5V_3 -> Terminal 1, Common -> D2
+    // Switch: PWR_5V_3 -> Terminal 1, Common -> D2, Terminal 2 -> PWR_GND_3
     {
       id: "conn-drn-sw-pwr",
       from: { componentId: "alpha-drone-core", pinId: "PWR_5V_3" },
@@ -1535,7 +1548,13 @@ const PRESET_DRONE: ProjectPreset = {
       id: "conn-drn-sw-sig",
       from: { componentId: "switch-drone-arm", pinId: "common" },
       to: { componentId: "alpha-drone-core", pinId: "D2" },
-      color: "#eab308",
+      color: "#38bdf8",
+    },
+    {
+      id: "conn-drn-sw-gnd",
+      from: { componentId: "switch-drone-arm", pinId: "terminal2" },
+      to: { componentId: "alpha-drone-core", pinId: "GND_BOT" },
+      color: "#1e293b",
     },
     // Beacon LED: D13 -> Anode -> Cathode -> Resistor -> PWR_GND_3
     {
@@ -1733,7 +1752,7 @@ const PRESET_SMART_HOME: ProjectPreset = {
       type: "dht11",
       name: "DHT11 Climate Sensor",
       x: 540,
-      y: 100,
+      y: 80,
       rotation: 0,
       properties: { temperature: 23, humidity: 48 },
     },
@@ -1742,7 +1761,7 @@ const PRESET_SMART_HOME: ProjectPreset = {
       type: "lcd-16x2",
       name: "LCD Screen",
       x: 540,
-      y: 250,
+      y: 240,
       rotation: 0,
       properties: { textRow1: "Temp: 23C H: 48%", textRow2: "Home: SECURE" },
     },
@@ -1849,7 +1868,7 @@ const PRESET_TEMP_LOGGER: ProjectPreset = {
   connections: [
     {
       id: "c-tl-1",
-      from: { componentId: "alpha-temp-main", pinId: "3V3" },
+      from: { componentId: "alpha-temp-main", pinId: "5V" },
       to: { componentId: "dht11-logger", pinId: "vcc" },
       color: "#ef4444",
     },
@@ -1864,6 +1883,18 @@ const PRESET_TEMP_LOGGER: ProjectPreset = {
       from: { componentId: "dht11-logger", pinId: "data" },
       to: { componentId: "alpha-temp-main", pinId: "D4" },
       color: "#38bdf8",
+    },
+    {
+      id: "c-tl-4",
+      from: { componentId: "dht11-logger", pinId: "data" },
+      to: { componentId: "res-temp-pull", pinId: "pin1" },
+      color: "#eab308",
+    },
+    {
+      id: "c-tl-5",
+      from: { componentId: "res-temp-pull", pinId: "pin2" },
+      to: { componentId: "alpha-temp-main", pinId: "5V" },
+      color: "#ef4444",
     },
   ],
   code: `// =========================================================================
@@ -1949,7 +1980,13 @@ const PRESET_PROJ_MOTOR: ProjectPreset = {
       id: "c-mc-4",
       from: { componentId: "switch-mc", pinId: "common" },
       to: { componentId: "alpha-mc-main", pinId: "D3" },
-      color: "#eab308",
+      color: "#38bdf8",
+    },
+    {
+      id: "c-mc-5",
+      from: { componentId: "switch-mc", pinId: "terminal2" },
+      to: { componentId: "alpha-mc-main", pinId: "GND_BOT" },
+      color: "#1e293b",
     },
   ],
   code: `// =========================================================================
@@ -2075,28 +2112,49 @@ void loop() {
 // =========================================================================
 // EXPORTED MASTER REGISTRY OF ALL PROJECT STARTERS & TEMPLATES
 // =========================================================================
+function withOrthogonalRoutes(preset: ProjectPreset): ProjectPreset {
+  return {
+    ...preset,
+    connections: routeTemplateConnections(preset.components, preset.connections),
+  };
+}
+
+const ROUTED_ROVER = withOrthogonalRoutes(PRESET_ROVER);
+const ROUTED_TRAFFIC = withOrthogonalRoutes(PRESET_TRAFFIC);
+const ROUTED_WEATHER = withOrthogonalRoutes(PRESET_WEATHER);
+const ROUTED_THEREMIN = withOrthogonalRoutes(PRESET_THEREMIN);
+const ROUTED_SERVO_SWEEP = withOrthogonalRoutes(PRESET_SERVO_SWEEP);
+const ROUTED_BLANK = withOrthogonalRoutes(PRESET_BLANK);
+const ROUTED_MOTOR = withOrthogonalRoutes(PRESET_MOTOR);
+const ROUTED_DRONE = withOrthogonalRoutes(PRESET_DRONE);
+const ROUTED_BLINK = withOrthogonalRoutes(PRESET_BLINK);
+const ROUTED_SMART_HOME = withOrthogonalRoutes(PRESET_SMART_HOME);
+const ROUTED_TEMP_LOGGER = withOrthogonalRoutes(PRESET_TEMP_LOGGER);
+const ROUTED_PROJ_MOTOR = withOrthogonalRoutes(PRESET_PROJ_MOTOR);
+const ROUTED_LED_MATRIX = withOrthogonalRoutes(PRESET_LED_MATRIX);
+
 export const PROJECT_PRESETS: Record<string, ProjectPreset> = {
   // Primary Starters
-  "template-smart": PRESET_ROVER,
-  "template-rover": PRESET_ROVER,
+  "template-smart": ROUTED_ROVER,
+  "template-rover": ROUTED_ROVER,
 
-  "template-traffic-light": PRESET_TRAFFIC,
-  "template-traffic": PRESET_TRAFFIC,
+  "template-traffic-light": ROUTED_TRAFFIC,
+  "template-traffic": ROUTED_TRAFFIC,
 
-  "template-sensor": PRESET_WEATHER,
-  "template-weather": PRESET_WEATHER,
+  "template-sensor": ROUTED_WEATHER,
+  "template-weather": ROUTED_WEATHER,
 
-  "template-theremin": PRESET_THEREMIN,
-  "template-servo-sweep": PRESET_SERVO_SWEEP,
-  "template-blank": PRESET_BLANK,
+  "template-theremin": ROUTED_THEREMIN,
+  "template-servo-sweep": ROUTED_SERVO_SWEEP,
+  "template-blank": ROUTED_BLANK,
 
-  "template-motor": PRESET_MOTOR,
-  "template-drone": PRESET_DRONE,
-  "template-blink": PRESET_BLINK,
+  "template-motor": ROUTED_MOTOR,
+  "template-drone": ROUTED_DRONE,
+  "template-blink": ROUTED_BLINK,
 
   // Recents
-  "proj-smart-home": PRESET_SMART_HOME,
-  "proj-temp-logger": PRESET_TEMP_LOGGER,
-  "proj-motor-ctrl": PRESET_PROJ_MOTOR,
-  "proj-led-matrix": PRESET_LED_MATRIX,
+  "proj-smart-home": ROUTED_SMART_HOME,
+  "proj-temp-logger": ROUTED_TEMP_LOGGER,
+  "proj-motor-ctrl": ROUTED_PROJ_MOTOR,
+  "proj-led-matrix": ROUTED_LED_MATRIX,
 };

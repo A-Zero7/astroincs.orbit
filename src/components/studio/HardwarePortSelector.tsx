@@ -3,6 +3,7 @@ import { ChevronDown, Check } from "lucide-react";
 import {
   webSerialHardware,
   type DetectedBoardInfo,
+  type FlashProtocol,
   type HardwareFlashStatus
 } from "../../core/hardware/webSerialHardware";
 
@@ -12,7 +13,7 @@ interface HardwarePortSelectorProps {
   onShowNotification?: ((message: string) => void) | undefined;
 }
 
-const PRESET_BOARDS: { company: string; model: string; mcu: string; baudRate: number; protocol: any }[] = [
+const PRESET_BOARDS: { company: string; model: string; mcu: string; baudRate: number; protocol: FlashProtocol }[] = [
   { company: "Astronics", model: "Astronics Alpha", mcu: "ATmega328P @ 16MHz", baudRate: 115200, protocol: "stk500v1" },
   { company: "Arduino", model: "Arduino Uno R3", mcu: "ATmega328P @ 16MHz", baudRate: 115200, protocol: "stk500v1" },
   { company: "Arduino", model: "Arduino Nano", mcu: "ATmega328P @ 16MHz", baudRate: 115200, protocol: "stk500v1" },
@@ -40,6 +41,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isSupported, setIsSupported] = useState(true);
+  const [unsupportedReason, setUnsupportedReason] = useState<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [board, setBoard] = useState<DetectedBoardInfo | null>(null);
   const [flashStatus, setFlashStatus] = useState<HardwareFlashStatus>({
@@ -52,6 +54,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
   useEffect(() => {
     const unsubscribe = webSerialHardware.subscribe((state) => {
       setIsSupported(state.isSupported);
+      setUnsupportedReason(state.unsupportedReason);
       setIsConnected(state.isConnected);
       setBoard(state.board);
       setFlashStatus(state.flashStatus);
@@ -91,8 +94,9 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
         onShowNotification?.(`Connected to ${getDisplayBoardTitle(connected)} (${connected.portLabel})`);
       }
       setIsOpen(false);
-    } catch (err: any) {
-      onShowNotification?.(`Connection error: ${err.message || "Failed to select port"}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to select port";
+      onShowNotification?.(`Connection error: ${msg}`);
     }
   };
 
@@ -147,7 +151,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
       >
         <span className="flex items-center gap-1.5">
           <span
-            className={`w-1.5 h-1.5 rounded-full ${
+            className={`w-1.5 h-1.5 rounded-[2px] ${
               isConnected
                 ? isDark ? "bg-white" : "bg-emerald-600"
                 : isDark ? "bg-neutral-500" : "bg-amber-600"
@@ -160,7 +164,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
 
       {/* Flashing Progress Bar Indicator */}
       {isFlashing && (
-        <div className="absolute -bottom-1 left-0 right-0 h-0.5 bg-neutral-800 overflow-hidden rounded-full">
+        <div className="absolute -bottom-1 left-0 right-0 h-0.5 bg-neutral-800 overflow-hidden rounded-[2px]">
           <div
             className={`h-full transition-all duration-200 ${isDark ? "bg-white" : "bg-emerald-500"}`}
             style={{ width: `${flashStatus.progress}%` }}
@@ -198,7 +202,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
               </div>
               <div
                 style={{ padding: "3px 10px" }}
-                className={`inline-flex items-center gap-1.5 rounded-full text-[10px] font-semibold tracking-wide border ${
+                className={`inline-flex items-center gap-1.5 rounded-[4px] text-[10px] font-semibold tracking-wide border ${
                   isConnected
                     ? isDark
                       ? "bg-emerald-950/40 text-emerald-300 border-emerald-800/40"
@@ -209,7 +213,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                 }`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-[2px] ${
                     isConnected
                       ? isDark
                         ? "bg-emerald-400"
@@ -262,7 +266,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                   <span>{flashStatus.message}</span>
                   <span className="font-mono text-[11px]">{flashStatus.progress}%</span>
                 </div>
-                <div className="w-full h-1.5 bg-black/40 rounded-full overflow-hidden" style={{ marginTop: 8 }}>
+                <div className="w-full h-1.5 bg-black/40 rounded-[2px] overflow-hidden" style={{ marginTop: 8 }}>
                   <div
                     className={`h-full transition-all duration-200 ${
                       isDark ? "bg-white" : flashStatus.status === "error" ? "bg-rose-500" : "bg-emerald-500"
@@ -316,6 +320,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
               <div data-tour="hw-upload" className="flex flex-col items-center w-full" style={{ gap: 4 }}>
                 <button
                   type="button"
+                  disabled={!isSupported || isFlashing}
                   onClick={() => {
                     setIsOpen(false);
                     if (onFlashCode) {
@@ -325,7 +330,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                     }
                   }}
                   style={{ paddingTop: 0, paddingBottom: 0 }}
-                  className={`w-[200px] h-[28px] rounded-md flex items-center justify-center font-bold text-[11px] tracking-wide cursor-pointer transition shadow-xs border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                  className={`w-[200px] h-[28px] rounded-md flex items-center justify-center font-bold text-[11px] tracking-wide cursor-pointer transition shadow-xs border disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                     isDark
                       ? "bg-white text-black hover:bg-neutral-200 border-white"
                       : "bg-[#2d1d14] text-[#faf6f0] hover:bg-[#432616] border-[#2d1d14]"
@@ -333,7 +338,16 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                 >
                   Upload Directly to Hardware
                 </button>
-                {!isConnected && (
+                {!isSupported ? (
+                  <p
+                    style={{ margin: 0 }}
+                    className={`text-[10.5px] text-center leading-snug ${
+                      isDark ? "text-amber-300/90" : "text-amber-800"
+                    }`}
+                  >
+                    {unsupportedReason || "Physical USB flashing requires Chromium over HTTPS or localhost."}
+                  </p>
+                ) : !isConnected ? (
                   <p
                     style={{ margin: 0 }}
                     className={`text-[10.5px] text-center leading-snug ${
@@ -342,7 +356,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                   >
                     Not connected — click to select COM port &amp; connect
                   </p>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -425,7 +439,7 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                     : "border-[#cfbea9]/60 text-amber-700"
                 }`}
               >
-                Web Serial requires Chrome, Edge, or Opera
+                {unsupportedReason || "Web Serial requires a Chromium browser over HTTPS or localhost."}
               </div>
             )}
           </div>

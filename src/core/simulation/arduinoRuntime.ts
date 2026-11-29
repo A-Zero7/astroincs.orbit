@@ -1,4 +1,26 @@
 // Arduino / C++ Embedded Runtime for Astronics Alpha (ATmega328P)
+import { signalBus } from "../signals/signalBus";
+
+export const ARDUINO_PWM_PINS = new Set(["3", "5", "6", "9", "10", "11"]);
+
+export function normalizeArduinoPin(rawPin: unknown, globals?: Record<string, unknown>): string {
+  const trimmed = String(rawPin ?? "").trim();
+  const mapped = globals && globals[trimmed] !== undefined ? String(globals[trimmed]) : trimmed;
+  if (/^LED_BUILTIN$/i.test(mapped)) return "13";
+  if (/^A[0-5]$/i.test(mapped)) return mapped.toUpperCase();
+  const numeric = mapped.replace(/^D/i, "");
+  if (/^(14|15|16|17|18|19)$/.test(numeric)) {
+    return `A${Number(numeric) - 14}`;
+  }
+  return numeric;
+}
+
+export function toCanonicalBoardPinId(pin: string): string {
+  const norm = normalizeArduinoPin(pin);
+  if (/^A[0-5]$/.test(norm)) return norm;
+  if (/^\d+$/.test(norm)) return `D${norm}`;
+  return norm;
+}
 
 export interface CompileResult {
   success: boolean;
@@ -238,6 +260,9 @@ export class ArduinoSimulationRunner {
   private loopSegments: { code: string; delayExpr: string | null; isMicroseconds: boolean }[] = [];
   private loopSegmentIndex = 0;
   private virtualTimeUs: number = 0;
+  private delayUntilUs: number = 0;
+  private activePins: Set<string> = new Set();
+  private serialLineBuffer: string = "";
 
   private onPinChangeCallback?: ((pins: Record<string, boolean>) => void) | undefined;
   private onSerialLogCallback?: ((text: string) => void) | undefined;
@@ -301,11 +326,37 @@ export class ArduinoSimulationRunner {
     }
   }
 
-  private resolvePin(rawPin: any): string {
-    const trimmed = String(rawPin ?? "").trim();
-    const mapped = this.globals[trimmed] !== undefined ? String(this.globals[trimmed]) : trimmed;
-    if (/^A[0-5]$/i.test(mapped)) return mapped.toUpperCase();
-    return mapped.replace(/^D/i, "");
+  private resolvePin(rawPin: unknown): string {
+    return normalizeArduinoPin(rawPin, this.globals);
+  }
+
+  private recordActivePin(pin: string): void {
+    const canonical = toCanonicalBoardPinId(pin);
+    this.activePins.add(canonical);
+  }
+
+  public getActivePins(): string[] {
+    return Array.from(this.activePins);
+  }
+
+  public getPinStates(): Record<string, boolean> {
+    return { ...this.pinStates };
+  }
+
+  public getPwmValues(): Record<string, number> {
+    return { ...this.pwmValues };
+  }
+
+  public getPinModes(): Record<string, number> {
+    return { ...this.pinModes };
+  }
+
+  public getLcdText(): { row1: string; row2: string } | null {
+    return this.lcdText ? { ...this.lcdText } : null;
+  }
+
+  public getVirtualTimeUs(): number {
+    return this.virtualTimeUs;
   }
 
   public setSpeed(speed: "0.5x" | "1x" | "2x" | "4x") {
@@ -469,14 +520,21 @@ export class ArduinoSimulationRunner {
     this.scheduleNextStep(scheduledMs);
   }
 
-  public start(source: string, speed?: "0.5x" | "1x" | "2x" | "4x") {
+  /**
+   * Initializes and runs setup() in lock-step mode (driven externally via stepBy()).
+   * Used by the unified RuntimeController so timers never compete.
+   */
+  public loadProgram(source: string, speed?: "0.5x" | "1x" | "2x" | "4x") {
     this.stop();
     if (speed) {
       this.speed = speed;
     }
     this.isRunning = true;
     this.virtualTimeUs = 0;
+    this.delayUntilUs = 0;
     this.pinModes = {};
+    this.activePins.clear();
+    this.serialLineBuffer = "";
     this.globals = {
       HIGH: 1,
       high: 1,
@@ -501,6 +559,9 @@ export class ArduinoSimulationRunner {
       A3: "A3",
       A4: "A4",
       A5: "A5",
+      SSD1306_WHITE: 1,
+      WHITE: 1,
+      SSD1306_SWITCHCAPVCC: 2,
       true: true,
       false: false,
     };
@@ -511,15 +572,12 @@ export class ArduinoSimulationRunner {
       this.onSerialLogCallback("[Boot] Astronics Alpha reset (ATmega328P @ 16MHz). Core initialized.");
     }
 
-    // Strip comments
     const cleanSource = source
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/.*$/gm, "");
 
-    // Extract all functions and global declarations
     this.parseProgram(cleanSource);
 
-    // Run setup()
     if (this.functions["setup"]) {
       this.executeBlock(this.functions["setup"].body, {});
     }
@@ -527,8 +585,56 @@ export class ArduinoSimulationRunner {
     this.loopSegmentIndex = 0;
     this.loopBody = this.functions["loop"]?.body ?? "";
     this.loopSegments = this.buildLoopSegments(this.loopBody);
+  }
 
-    // Run first step immediately
+  /**
+   * Advances lock-step virtual execution by `dtUs` microseconds.
+   */
+  public stepBy(dtUs: number) {
+    if (!this.isRunning) return;
+    const scaledDtUs = Math.round(dtUs * this.getSpeedMultiplier());
+    this.virtualTimeUs += scaledDtUs;
+
+    if (this.loopSegments.length === 0) return;
+
+    let maxSegments = Math.min(64, this.loopSegments.length * 2);
+    while (maxSegments > 0 && this.virtualTimeUs >= this.delayUntilUs) {
+      const seg = this.loopSegments[this.loopSegmentIndex % this.loopSegments.length];
+      if (!seg) break;
+
+      if (seg.code && seg.code.trim()) {
+        this.executeBlock(seg.code, {});
+      }
+
+      this.loopSegmentIndex = (this.loopSegmentIndex + 1) % this.loopSegments.length;
+      maxSegments--;
+
+      if (seg.delayExpr) {
+        let delayUs = 0;
+        try {
+          const evaluated = Number(this.evaluateExpression(seg.delayExpr, {}));
+          if (!isNaN(evaluated) && evaluated > 0) {
+            delayUs = seg.isMicroseconds ? evaluated : evaluated * 1000;
+          }
+        } catch {
+          delayUs = 0;
+        }
+        if (delayUs > 0) {
+          this.delayUntilUs = this.virtualTimeUs + delayUs;
+          break;
+        }
+      }
+
+      if (this.loopSegmentIndex === 0) {
+        // Completed one full loop() cycle without blocking delay: yield until next tick
+        break;
+      }
+    }
+  }
+
+  public start(source: string, speed?: "0.5x" | "1x" | "2x" | "4x") {
+    this.loadProgram(source, speed);
+    // Run first step immediately and schedule subsequent async steps
     this.stepExecution();
   }
 
@@ -539,11 +645,19 @@ export class ArduinoSimulationRunner {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    if (this.serialLineBuffer && this.onSerialLogCallback) {
+      const time = new Date().toLocaleTimeString();
+      this.onSerialLogCallback(`[${time}] ${this.serialLineBuffer}`);
+      signalBus.publishSerialLine(this.serialLineBuffer, Date.now());
+    }
+    this.serialLineBuffer = "";
     this.loopSegments = [];
     this.loopSegmentIndex = 0;
+    this.delayUntilUs = 0;
     this.pinModes = {};
     this.pinStates = {};
     this.pwmValues = {};
+    this.activePins.clear();
     this.lcdText = null;
     this.rxBuffer = [];
     if (this.onPinChangeCallback) {
@@ -634,6 +748,7 @@ export class ArduinoSimulationRunner {
     // Replace digitalRead(pin)
     clean = clean.replace(/digital(?:_|\s+)?Read\s*\(\s*([^)]+)\s*\)/gi, (_, pinExpr) => {
       const pin = this.resolvePin(this.evaluateExpression(pinExpr, localScope));
+      this.recordActivePin(pin);
       const isInputPullup = this.pinModes[pin] === 2;
       const rawVal = this.digitalInputs[pin] ?? this.digitalInputs[`D${pin}`];
       if (isInputPullup) {
@@ -644,8 +759,10 @@ export class ArduinoSimulationRunner {
 
     // Replace analogRead(pin)
     clean = clean.replace(/analog(?:_|\s+)?Read\s*\(\s*([^)]+)\s*\)/gi, (_, pinExpr) => {
-      const pin = this.resolvePin(this.evaluateExpression(pinExpr, localScope));
-      const val = this.analogInputs[pin] ?? this.analogInputs[`A${pin}`] ?? 0;
+      const resolved = this.resolvePin(this.evaluateExpression(pinExpr, localScope));
+      const analogPin = /^[0-5]$/.test(resolved) ? `A${resolved}` : resolved;
+      this.recordActivePin(analogPin);
+      const val = this.analogInputs[analogPin] ?? this.analogInputs[resolved] ?? this.analogInputs[`A${resolved}`] ?? 0;
       return String(val);
     });
 
@@ -655,7 +772,9 @@ export class ArduinoSimulationRunner {
     clean = clean.replace(/\bdistanceCm\b/gi, String(this.ultrasonicDistanceCm));
 
     // Replace pulseIn(pin, value, [timeout]) for ultrasonic sonar sensors
-    clean = clean.replace(/pulseIn\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^)]+))?\s*\)/gi, () => {
+    clean = clean.replace(/pulseIn\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^)]+))?\s*\)/gi, (_, pExpr) => {
+      const pin = this.resolvePin(this.evaluateExpression(pExpr, localScope));
+      this.recordActivePin(pin);
       const timeUs = Math.round((this.ultrasonicDistanceCm * 2) / 0.034);
       return String(timeUs);
     });
@@ -694,6 +813,12 @@ export class ArduinoSimulationRunner {
     });
 
     clean = clean.replace(/abs\s*\(\s*([^)]+)\s*\)/g, (_, x) => String(Math.abs(Number(this.evaluateExpression(x, localScope)))));
+    clean = clean.replace(/\bmin\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/g, (_, a, b) =>
+      String(Math.min(Number(this.evaluateExpression(a, localScope)), Number(this.evaluateExpression(b, localScope))))
+    );
+    clean = clean.replace(/\bmax\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/g, (_, a, b) =>
+      String(Math.max(Number(this.evaluateExpression(a, localScope)), Number(this.evaluateExpression(b, localScope))))
+    );
 
     // Substitute known variables (local scope first, then globals)
     const combined = { ...this.globals, ...localScope };
@@ -728,6 +853,7 @@ export class ArduinoSimulationRunner {
     const dw = s.match(/digital(?:_|\s+)?Write\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/i);
     if (dw && dw[1] && dw[2]) {
       const pin = this.resolvePin(this.evaluateExpression(dw[1], scope));
+      this.recordActivePin(pin);
       const val = Boolean(this.evaluateExpression(dw[2], scope));
       this.pinStates = {
         ...this.pinStates,
@@ -744,6 +870,7 @@ export class ArduinoSimulationRunner {
     const aw = s.match(/analog(?:_|\s+)?Write\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/i);
     if (aw && aw[1] && aw[2]) {
       const pin = this.resolvePin(this.evaluateExpression(aw[1], scope));
+      this.recordActivePin(pin);
       const val = Math.max(0, Math.min(255, Number(this.evaluateExpression(aw[2], scope))));
       this.pwmValues = {
         ...this.pwmValues,
@@ -764,16 +891,25 @@ export class ArduinoSimulationRunner {
       return;
     }
 
-    // 3. Servo .attach(pin) / .write(angle)
+    // 3. Servo .attach(pin) / .write(angle) / .detach()
     const sAttach = s.match(/([a-zA-Z0-9_]+)\.attach\s*\(\s*([^)]+)\s*\)/i);
     if (sAttach && sAttach[1] && sAttach[2]) {
-      this.servoPins[sAttach[1]] = this.resolvePin(this.evaluateExpression(sAttach[2], scope));
+      const pin = this.resolvePin(this.evaluateExpression(sAttach[2], scope));
+      this.servoPins[sAttach[1]] = pin;
+      this.recordActivePin(pin);
+      return;
+    }
+
+    const sDetach = s.match(/([a-zA-Z0-9_]+)\.detach\s*\(\s*\)/i);
+    if (sDetach && sDetach[1]) {
+      delete this.servoPins[sDetach[1]];
       return;
     }
 
     const sWrite = s.match(/([a-zA-Z0-9_]+)\.write\s*\(\s*([^)]+)\s*\)/i);
     if (sWrite && sWrite[1] && sWrite[2]) {
       const pin = this.servoPins[sWrite[1]] ?? this.resolvePin("PIN_SERVO") ?? "9";
+      this.recordActivePin(pin);
       const angle = Math.max(0, Math.min(180, Number(this.evaluateExpression(sWrite[2], scope))));
       this.pwmValues = {
         ...this.pwmValues,
@@ -790,19 +926,31 @@ export class ArduinoSimulationRunner {
     const pm = s.match(/pin(?:_|\s+)?Mode\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/i);
     if (pm && pm[1] && pm[2]) {
       const pin = this.resolvePin(this.evaluateExpression(pm[1], scope));
+      this.recordActivePin(pin);
       const modeVal = Number(this.evaluateExpression(pm[2], scope));
       this.pinModes[pin] = modeVal;
       this.pinModes[`D${pin}`] = modeVal;
       return;
     }
 
-    // 5. Serial.print / Serial.println
-    const sp = s.match(/Serial\.print(?:ln)?\s*\(\s*([\s\S]*)\s*\)/);
-    if (sp && sp[1] !== undefined) {
-      const val = this.evaluateExpression(sp[1], scope);
-      if (this.onSerialLogCallback) {
-        const time = new Date().toLocaleTimeString();
-        this.onSerialLogCallback(`[${time}] ${String(val)}`);
+    // 5. Serial.begin / Serial.print / Serial.println
+    if (/^Serial\.begin\s*\(/i.test(s) || /^Wire\.begin\s*\(/i.test(s)) {
+      return;
+    }
+
+    const sp = s.match(/Serial\.(print|println)\s*\(\s*([\s\S]*)\s*\)/);
+    if (sp && sp[1]) {
+      const isPrintln = sp[1] === "println";
+      const val = sp[2] !== undefined && sp[2].trim() !== "" ? String(this.evaluateExpression(sp[2], scope)) : "";
+      this.serialLineBuffer += val;
+      if (isPrintln || this.serialLineBuffer.includes("\n")) {
+        const line = this.serialLineBuffer.replace(/\n+$/, "");
+        this.serialLineBuffer = "";
+        signalBus.publishSerialLine(line, Date.now());
+        if (this.onSerialLogCallback) {
+          const time = new Date().toLocaleTimeString();
+          this.onSerialLogCallback(`[${time}] ${line}`);
+        }
       }
       return;
     }
@@ -819,6 +967,7 @@ export class ArduinoSimulationRunner {
     const toneMatch = s.match(/tone\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^)]+))?\s*\)/i);
     if (toneMatch && toneMatch[1] && toneMatch[2]) {
       const pin = this.resolvePin(this.evaluateExpression(toneMatch[1], scope));
+      this.recordActivePin(pin);
       const freq = Number(this.evaluateExpression(toneMatch[2], scope));
       this.pinStates = { ...this.pinStates, [pin]: true, [`D${pin}`]: true };
       this.pwmValues = { ...this.pwmValues, [pin]: freq, [`D${pin}`]: freq };
@@ -830,6 +979,7 @@ export class ArduinoSimulationRunner {
     const noToneMatch = s.match(/noTone\s*\(\s*([^)]+)\s*\)/i);
     if (noToneMatch && noToneMatch[1]) {
       const pin = this.resolvePin(this.evaluateExpression(noToneMatch[1], scope));
+      this.recordActivePin(pin);
       this.pinStates = { ...this.pinStates, [pin]: false, [`D${pin}`]: false };
       this.pwmValues = { ...this.pwmValues, [pin]: 0, [`D${pin}`]: 0 };
       if (this.onPinChangeCallback) this.onPinChangeCallback(this.pinStates);
@@ -842,8 +992,12 @@ export class ArduinoSimulationRunner {
       return;
     }
 
-    // 9. lcd/oled/display .clear(), .setCursor(c, r), .print(val)
-    if (/(?:lcd|oled|display)\.clear\s*\(\s*\)/i.test(s)) {
+    // 9. lcd/oled/display .begin(), .init(), .backlight(), .clear(), .clearDisplay(), .setCursor(c, r), .print/.println(val), .display()
+    if (/(?:lcd|oled|display)\.(?:begin|init|backlight|setTextSize|setTextColor|display)\s*\(/i.test(s)) {
+      return;
+    }
+
+    if (/(?:lcd|oled|display)\.(?:clear|clearDisplay)\s*\(\s*\)/i.test(s)) {
       this.lcdText = { row1: "", row2: "" };
       this.lcdCursorRow = 0;
       if (this.onLcdChangeCallback) {
@@ -854,11 +1008,12 @@ export class ArduinoSimulationRunner {
 
     const lcdCursor = s.match(/(?:lcd|oled|display)\.setCursor\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/i);
     if (lcdCursor && lcdCursor[2]) {
-      this.lcdCursorRow = Number(this.evaluateExpression(lcdCursor[2], scope)) === 1 ? 1 : 0;
+      const rowVal = Number(this.evaluateExpression(lcdCursor[2], scope));
+      this.lcdCursorRow = rowVal >= 1 ? 1 : 0;
       return;
     }
 
-    const lcdPrint = s.match(/(?:lcd|oled|display)\.print\s*\(\s*([^)]+)\s*\)/i);
+    const lcdPrint = s.match(/(?:lcd|oled|display)\.print(?:ln)?\s*\(\s*([^)]+)\s*\)/i);
     if (lcdPrint && lcdPrint[1]) {
       const text = String(this.evaluateExpression(lcdPrint[1], scope)).slice(0, 16);
       const curr = this.lcdText ?? { row1: "", row2: "" };

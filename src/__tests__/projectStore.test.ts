@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ProjectStore } from '../core/project/projectStore';
+import { migrateProject } from '../core/project/projectPersistence';
 import {
   stripEmojis,
   saveProjectEntryToStorage,
@@ -17,13 +18,16 @@ describe('ProjectStore & Persistence', () => {
     vi.restoreAllMocks();
   });
 
-  it('initializes with a valid default schema v2 project', () => {
+  it('initializes with a valid blank default schema v2 project (zero auto-spawned components)', () => {
     const proj = store.getProject();
     expect(proj.schemaVersion).toBe(2);
     expect(proj.metadata.name).toBe('ORBIT Alpha Project');
     expect(proj.boardConfig.mcu).toContain('ATmega328P');
     expect(proj.boardConfig.clockSpeed).toBe('16 MHz');
+    expect(proj.circuit.components).toEqual([]);
+    expect(proj.circuit.connections).toEqual([]);
     expect(proj.firmware.sketches.length).toBeGreaterThan(0);
+    expect(proj.firmware.sketches[0]?.code).toContain('void setup()');
   });
 
   it('updates circuit components and connections without losing firmware or nodeflow data', () => {
@@ -133,5 +137,47 @@ describe('ProjectStore & Persistence', () => {
     expect(stored?.description).toBe('Smart smoke and temperature detector');
     expect(stored?.badge).toBe('EXPERIMENT');
     expect(stored?.tagline).toBe('Telemetry');
+  });
+
+  it('allocates monotonic non-reused board IDs (alpha-1, alpha-2, ...)', () => {
+    const b1 = store.allocateBoardIdentity();
+    const b2 = store.allocateBoardIdentity();
+    expect(b1).toEqual({ id: 'alpha-1', name: 'Astronics Alpha 1' });
+    expect(b2).toEqual({ id: 'alpha-2', name: 'Astronics Alpha 2' });
+
+    // Deleting alpha-1 must never cause alpha-1 to be reused
+    store.setCircuit(
+      [
+        {
+          id: b2.id,
+          type: 'astronics-alpha',
+          name: b2.name,
+          x: 400,
+          y: 200,
+          rotation: 0,
+          properties: {},
+        },
+      ],
+      []
+    );
+    const b3 = store.allocateBoardIdentity();
+    expect(b3).toEqual({ id: 'alpha-3', name: 'Astronics Alpha 3' });
+  });
+
+  it('migrates legacy single-board projects into per-board boardFirmware and updates nextBoardSeq', () => {
+    const legacyRaw = {
+      schemaVersion: 1,
+      name: 'Legacy Blink',
+      components: [
+        { id: 'board-1', type: 'astronics-alpha', name: 'Astronics Alpha', x: 100, y: 100, rotation: 0, properties: {} },
+      ],
+      connections: [],
+      code: 'void setup() { pinMode(13, OUTPUT); }\nvoid loop() {}',
+    };
+
+    const migrated = migrateProject(legacyRaw);
+    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.boardFirmware?.['board-1']).toContain('pinMode(13, OUTPUT);');
+    expect(migrated.nextBoardSeq).toBeGreaterThanOrEqual(2);
   });
 });

@@ -193,7 +193,9 @@ export function solveCircuit(
   isSimulating: boolean,
   mcuPinStates: Record<string, boolean> = {},
   mcuPwmValues: Record<string, number> = {},
-  mcuLcdText?: { row1: string; row2: string } | undefined
+  mcuLcdText?: { row1: string; row2: string } | undefined,
+  boardPinStates: Record<string, Record<string, boolean>> = {},
+  boardPwmValues: Record<string, Record<string, number>> = {}
 ): CircuitSimulationState {
   const activeLeds = new Set<string>();
   const burstLeds = new Set<string>();
@@ -419,8 +421,11 @@ export function solveCircuit(
       powerPins.push(`${comp.id}:VIN`);
       pinSupplyVoltage.set(`${comp.id}:VIN`, 5.0);
 
+      const compPins = boardPinStates[comp.id] ?? mcuPinStates;
+      const compPwms = boardPwmValues[comp.id] ?? mcuPwmValues;
+
       // Dynamic MCU-driven GPIO outputs
-      Object.entries(mcuPinStates).forEach(([pin, isHigh]) => {
+      Object.entries(compPins).forEach(([pin, isHigh]) => {
         const cleanPin = pin.replace(/^D/i, "");
         const dPinKey = `${comp.id}:D${cleanPin}`;
         const numPinKey = `${comp.id}:${cleanPin}`;
@@ -435,7 +440,7 @@ export function solveCircuit(
       });
 
       // Dynamic MCU PWM outputs (e.g. analogWrite driven motors/LEDs/buzzers)
-      Object.entries(mcuPwmValues).forEach(([pin, pwm]) => {
+      Object.entries(compPwms).forEach(([pin, pwm]) => {
         if (pwm > 0) {
           const cleanPin = pin.replace(/^D/i, "");
           const dPinKey = `${comp.id}:D${cleanPin}`;
@@ -963,12 +968,14 @@ export function solveCircuit(
 
       // Check if signal pin is connected to an MCU pin or active signal
       let connectedMcuPin: string | null = null;
+      let connectedBoardId: string | null = null;
       components
         .filter((c) => c.type === "astronics-alpha")
         .forEach((board) => {
           for (let i = 0; i <= 13; i++) {
             if (sigReachable.has(`${board.id}:D${i}`) || sigReachable.has(`${board.id}:${i}`)) {
               connectedMcuPin = `${i}`;
+              connectedBoardId = board.id;
             }
           }
         });
@@ -1009,9 +1016,10 @@ export function solveCircuit(
 
       // 3. Movement and active state evaluation
       if (hasPower) {
+        const boardPwms = (connectedBoardId && boardPwmValues[connectedBoardId]) || mcuPwmValues;
         const pwmAngle =
           connectedMcuPin !== null
-            ? mcuPwmValues[connectedMcuPin] ?? mcuPwmValues[`D${connectedMcuPin}`]
+            ? boardPwms[connectedMcuPin] ?? boardPwms[`D${connectedMcuPin}`]
             : undefined;
 
         // Check if signal pin is directly reachable from a potentiometer wiper

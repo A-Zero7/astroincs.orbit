@@ -152,7 +152,7 @@
 .ai-avatar {
   width: 64px;
   height: 64px;
-  border-radius: 50%;
+  border-radius: 6px;
   background: var(--avatar-bg);
   border: 1px solid var(--avatar-border);
   display: flex;
@@ -167,7 +167,7 @@
 .ai-avatar-inner {
   width: 36px;
   height: 36px;
-  border-radius: 50%;
+  border-radius: 4px;
   background: var(--avatar-inner-bg);
   border: 1px solid var(--avatar-inner-border);
   display: flex;

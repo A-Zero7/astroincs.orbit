@@ -9,11 +9,9 @@ import type {
   CircuitConnection,
 } from "./core/types/circuit";
 import { solveCircuit } from "./core/simulation/circuitSimulationEngine";
-import {
-  ArduinoSimulationRunner,
-} from "./core/simulation/arduinoRuntime";
 import { projectStore } from "./core/project/projectStore";
-import { runtimeController } from "./core/runtime/runtimeController";
+import { runtimeController, type FirmwareIoSnapshot } from "./core/runtime/runtimeController";
+import { signalBus } from "./core/signals/signalBus";
 
 import TopControlCenter, { type StudioWorkspace } from "./components/studio/TopControlCenter";
 import DesignWorkspace from "./components/studio/DesignWorkspace";
@@ -29,6 +27,7 @@ import type { OrbitProject } from "./core/project/projectTypes";
 import { cinematicAudio } from "./core/audio/cinematicLaunchAudio";
 import { orbitTour } from "./tour";
 import { AuthModal } from "./components/auth/AuthModal";
+import { AuthPage } from "./components/auth/AuthPage";
 import { ProfilePageModal } from "./components/auth/ProfilePageModal";
 import {
   getCurrentSessionUser,
@@ -123,7 +122,7 @@ export default function App() {
       window.removeEventListener("astronia:open-settings", handleOpenSettingsEvent);
     };
   }, []);
-  const [currentView, setCurrentView] = useState<"home" | "studio">("home");
+  const [currentView, setCurrentView] = useState<"home" | "studio" | "auth">("home");
 
   // View mode scroll locking: ONLY the home page is scrollable, studio is strictly 100% rigid locked
   useEffect(() => {
@@ -147,15 +146,9 @@ export default function App() {
   const [activeWorkspace, setActiveWorkspace] = useState<StudioWorkspace>("design");
   const [projectName, setProjectName] = useState("Untitled Project");
 
-  // Circuit Component & Wiring State
-  const [components, setComponents] = useState<CircuitComponent[]>(() => {
-    const saved = projectStore.getProject().circuit.components;
-    return saved && saved.length > 0 ? saved : [];
-  });
-  const [connections, setConnections] = useState<CircuitConnection[]>(() => {
-    const saved = projectStore.getProject().circuit.connections;
-    return saved && saved.length > 0 ? saved : [];
-  });
+  // Circuit Component & Wiring State (fresh launch always starts strictly blank)
+  const [components, setComponents] = useState<CircuitComponent[]>(() => []);
+  const [connections, setConnections] = useState<CircuitConnection[]>(() => []);
 
   const [selectedComponent, setSelectedComponent] = useState<CircuitComponent | null>(null);
   const selectedComponentRef = useRef<CircuitComponent | null>(selectedComponent);
@@ -182,10 +175,14 @@ export default function App() {
   const [isTurntableActive, setIsTurntableActive] = useState(false);
   const [buttonStates, setButtonStates] = useState<Record<string, boolean>>({});
 
-  // MCU Runtime State
+  // MCU Runtime State (driven solely by unified RuntimeController, supports multiple Astronics Alpha boards)
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
+  const [boardPinStates, setBoardPinStates] = useState<Record<string, Record<string, boolean>>>({});
+  const [boardPwmValues, setBoardPwmValues] = useState<Record<string, Record<string, number>>>({});
   const [mcuPinStates, setMcuPinStates] = useState<Record<string, boolean>>({});
   const [mcuPwmValues, setMcuPwmValues] = useState<Record<string, number>>({});
   const [mcuLcdText, setMcuLcdText] = useState<{ row1: string; row2: string } | null>(null);
+  const [activeSketchPins, setActiveSketchPins] = useState<string[]>([]);
   const [serialLogs, setSerialLogs] = useState<string[]>([
     "[Boot] ORBIT Hardware Core initialized.",
     "[Boot] Target: ATmega328P @ 16.0MHz (5.0V).",
@@ -197,9 +194,6 @@ export default function App() {
   // Firmware uploaded/flashed to the virtual MCU board
   const [uploadedCode, setUploadedCode] = useState<string>("");
   const [isUploading, setIsUploading] = useState<boolean>(false);
-
-  // Runner Reference
-  const runnerRef = useRef<ArduinoSimulationRunner | null>(null);
 
   // Sync Supabase Auth session & load shared ?workspace=<id> if present
   useEffect(() => {
@@ -266,63 +260,113 @@ export default function App() {
     projectStore.updateCircuit(components, connections);
   }, [components, connections]);
 
+  const alphaBoards = useMemo(
+    () => components.filter((c) => c.type === "astronics-alpha").map((c) => ({ id: c.id, name: c.name })),
+    [components]
+  );
+
+  const resolvedActiveBoardId = useMemo(() => {
+    if (alphaBoards.length === 0) return null;
+    if (activeBoardId && alphaBoards.some((b) => b.id === activeBoardId)) {
+      return activeBoardId;
+    }
+    return alphaBoards[0]!.id;
+  }, [activeBoardId, alphaBoards]);
+
+  const resolvedActiveBoardIdRef = useRef<string | null>(resolvedActiveBoardId);
+  resolvedActiveBoardIdRef.current = resolvedActiveBoardId;
+
+  useEffect(() => {
+    runtimeController.setPrimaryBoardId(resolvedActiveBoardId);
+  }, [resolvedActiveBoardId]);
+
   useEffect(() => {
     projectStore.updateActiveSketchCode(code);
+    if (resolvedActiveBoardIdRef.current) {
+      projectStore.setBoardFirmware(resolvedActiveBoardIdRef.current, code);
+    }
   }, [code]);
 
-  // Initialize Arduino Simulation Runner
+  // Subscribe to Unified RuntimeController (single authoritative simulation pipeline)
   useEffect(() => {
-    runnerRef.current = new ArduinoSimulationRunner(
-      (pins) => setMcuPinStates(pins),
-      (serialText) => {
-        setSerialLogs((prev) => [...prev.slice(-150), serialText]);
-      },
-      (pwm) => setMcuPwmValues(pwm),
-      (lcd) => setMcuLcdText(lcd)
-    );
-
-    if (uploadedCode && isSimulating) {
-      runnerRef.current.start(uploadedCode, settings.simulationSpeed);
-    }
-
     const unsubRuntime = runtimeController.addEventListener((event) => {
       if (event.type === "serial" && typeof event.payload === "string") {
         setSerialLogs((prev) => [...prev.slice(-150), event.payload]);
       } else if (event.type === "tick" && event.payload?.fwState) {
-        setMcuPinStates(event.payload.fwState.digitalOutputs);
-        setMcuPwmValues(event.payload.fwState.pwmOutputs);
-        if (event.payload.fwState.lcdText) {
-          setMcuLcdText(event.payload.fwState.lcdText);
+        const fw = event.payload.fwState as FirmwareIoSnapshot;
+        const bStates = fw.boardStates;
+        const focusId = resolvedActiveBoardIdRef.current;
+        if (bStates) {
+          const nextPins: Record<string, Record<string, boolean>> = {};
+          const nextPwms: Record<string, Record<string, number>> = {};
+          for (const [bId, bState] of Object.entries(bStates)) {
+            nextPins[bId] = bState.digitalOutputs;
+            nextPwms[bId] = bState.pwmOutputs;
+          }
+          setBoardPinStates(nextPins);
+          setBoardPwmValues(nextPwms);
+          const focusState = (focusId && bStates[focusId]) || Object.values(bStates)[0];
+          if (focusState) {
+            setMcuPinStates(focusState.digitalOutputs);
+            setMcuPwmValues(focusState.pwmOutputs);
+            setMcuLcdText(focusState.lcdText ?? null);
+            setActiveSketchPins(focusState.activePins);
+            return;
+          }
         }
+        setMcuPinStates(fw.digitalOutputs);
+        setMcuPwmValues(fw.pwmOutputs);
+        setMcuLcdText(fw.lcdText ?? null);
+        if (Array.isArray(event.payload.activePins)) {
+          setActiveSketchPins(event.payload.activePins);
+        }
+      } else if (event.type === "stateChange") {
+        if (event.state === "STOPPED") {
+          setBoardPinStates({});
+          setBoardPwmValues({});
+          setMcuPinStates({});
+          setMcuPwmValues({});
+          setMcuLcdText(null);
+          setActiveSketchPins([]);
+          setIsSimulating(false);
+        } else if (event.state === "ERROR") {
+          setIsSimulating(false);
+        }
+      } else if (event.type === "error") {
+        const msg =
+          typeof event.payload?.message === "string"
+            ? event.payload.message
+            : "Simulation failed to start.";
+        setSerialLogs((prev) => [...prev.slice(-150), `[Runtime] ${msg}`]);
+        setIsSimulating(false);
       }
     });
 
+    const onHardwareSerial = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail;
+      if (text) {
+        signalBus.publishSerialLine(text, Date.now());
+      }
+    };
+    window.addEventListener("astronia:hardware-serial-data", onHardwareSerial);
+
     return () => {
-      runnerRef.current?.stop();
+      window.removeEventListener("astronia:hardware-serial-data", onHardwareSerial);
       runtimeController.stop();
       unsubRuntime();
     };
   }, []);
 
-  // Sync simulation speed dynamically
+  // Sync simulation speed & button states dynamically to unified RuntimeController
   useEffect(() => {
-    runnerRef.current?.setSpeed(settings.simulationSpeed);
+    runtimeController.setSpeed(settings.simulationSpeed);
   }, [settings.simulationSpeed]);
 
-  // Sync simulation play/pause state
   useEffect(() => {
-    if (isSimulating && uploadedCode) {
-      runnerRef.current?.start(uploadedCode, settings.simulationSpeed);
-    } else {
-      runnerRef.current?.stop();
-    }
-  }, [isSimulating, uploadedCode, settings.simulationSpeed]);
+    runtimeController.setButtonStates(buttonStates);
+  }, [buttonStates]);
 
-  // Electrical Solver - optimized to only recalculate when circuit topology changes, skipping redundant runs during drag coordinates
-  const componentsTopologyKey = useMemo(() => {
-    return components.map((c) => `${c.id}:${c.type}:${JSON.stringify(c.properties)}`).join("|");
-  }, [components]);
-
+  // Electrical Solver - unified circuit state consumed by 2D & 3D workspaces
   const simulationState = useMemo(() => {
     return solveCircuit(
       components,
@@ -331,23 +375,11 @@ export default function App() {
       isSimulating,
       mcuPinStates,
       mcuPwmValues,
-      mcuLcdText ?? undefined
+      mcuLcdText ?? undefined,
+      boardPinStates,
+      boardPwmValues
     );
-  }, [componentsTopologyKey, connections, buttonStates, isSimulating, mcuPinStates, mcuPwmValues, mcuLcdText]);
-
-  // Sync input sensors to MCU runner
-  useEffect(() => {
-    const ultrasonicComp = components.find((c) => c.type === "ultrasonic");
-    const dist =
-      typeof ultrasonicComp?.properties?.distance === "number"
-        ? ultrasonicComp.properties.distance
-        : 32;
-    runnerRef.current?.setCircuitInputs(
-      simulationState.mcuDigitalInputs ?? {},
-      simulationState.mcuAnalogInputs ?? {},
-      dist
-    );
-  }, [simulationState.mcuDigitalInputs, simulationState.mcuAnalogInputs, components]);
+  }, [components, connections, buttonStates, isSimulating, mcuPinStates, mcuPwmValues, mcuLcdText, boardPinStates, boardPwmValues]);
 
   // Pause on error when hazard or short circuit detected
   useEffect(() => {
@@ -511,26 +543,50 @@ export default function App() {
     }, 60);
   }, [updateHistoryFlags]);
 
-  // Re-run code on firmware reload / upload
-  const handleUploadCode = useCallback((newCode: string, newFileName?: string) => {
+  // Re-run code on firmware reload / upload (Atomic Virtual Upload via RuntimeController)
+  const handleUploadCode = useCallback(async (newCode: string, newFileName?: string, explicitBoardId?: string) => {
+    const boards = componentsRef.current.filter((c) => c.type === "astronics-alpha");
+    const hasBoard = boards.length > 0;
+    const targetBoardId = explicitBoardId || resolvedActiveBoardIdRef.current || boards[0]?.id || null;
     setCode(newCode);
     setUploadedCode(newCode);
     if (newFileName) {
       setActiveFileName(newFileName);
     }
+    if (!hasBoard || !targetBoardId) {
+      setSerialLogs((prev) => [...prev, "Place an Astronics Alpha on the canvas first."]);
+      setAutoSaveNotification("Place an Astronics Alpha on the canvas first.");
+      setTimeout(() => setAutoSaveNotification(null), 3500);
+      setIsSimulating(false);
+      return;
+    }
+
     setIsUploading(true);
     setTimeout(() => {
       setIsUploading(false);
     }, 600);
     pushHistorySnapshot(componentsRef.current, connectionsRef.current, newCode);
+
+    projectStore.updateCircuit(componentsRef.current, connectionsRef.current);
+    projectStore.updateActiveSketchCode(newCode);
+    projectStore.setBoardFirmware(targetBoardId, newCode);
+
     const targetLabel = newFileName ? `'${newFileName}'` : "firmware";
     setSerialLogs((prev) => [
       ...prev,
-      `[Flash] Firmware flashing complete for ${targetLabel} (${newCode.length} bytes). Resetting MCU...`,
+      `[Virtual MCU:${targetBoardId}] Loading ${targetLabel} (${newCode.length} bytes). Resetting ATmega328P...`,
     ]);
-    setIsSimulating(true);
-    runnerRef.current?.stop();
-    runnerRef.current?.start(newCode, settings.simulationSpeed);
+
+    if (runtimeController.getState() === "RUNNING" || runtimeController.getState() === "PAUSED") {
+      runtimeController.reloadBoardFirmware(targetBoardId, newCode);
+      setIsSimulating(true);
+    } else {
+      const ok = await runtimeController.start({
+        sketchCode: newCode,
+        speed: settings.simulationSpeed,
+      });
+      setIsSimulating(ok);
+    }
   }, [settings.simulationSpeed, pushHistorySnapshot]);
 
   const handleComponentsChange = useCallback(
@@ -617,10 +673,13 @@ export default function App() {
       const finalX = settings.snapToGrid ? Math.round(initialX / 12) * 12 : initialX;
       const finalY = settings.snapToGrid ? Math.round(initialY / 12) * 12 : initialY;
 
+      const boardIdentity =
+        type === "astronics-alpha" ? projectStore.allocateBoardIdentity() : null;
+
       const newComponent: CircuitComponent = {
-        id: `${type}-${Date.now()}`,
+        id: boardIdentity ? boardIdentity.id : `${type}-${Date.now()}`,
         type,
-        name,
+        name: boardIdentity ? boardIdentity.name : name,
         x: finalX,
         y: finalY,
         rotation: 0,
@@ -628,6 +687,10 @@ export default function App() {
       };
       const updated = [...componentsRef.current, newComponent];
       setComponents(updated);
+      projectStore.updateCircuit(updated, connectionsRef.current);
+      if (boardIdentity && !resolvedActiveBoardIdRef.current) {
+        setActiveBoardId(boardIdentity.id);
+      }
       pushHistorySnapshot(updated, connectionsRef.current);
       setSelectedComponent(newComponent);
     },
@@ -639,23 +702,13 @@ export default function App() {
       const x = settings.snapToGrid ? Math.round(rawX / 12) * 12 : rawX;
       const y = settings.snapToGrid ? Math.round(rawY / 12) * 12 : rawY;
 
-      if (type === "astronics-alpha") {
-        const existingBoard = componentsRef.current.find((c) => c.type === "astronics-alpha");
-        if (existingBoard) {
-          const updated = componentsRef.current.map((c) =>
-            c.id === existingBoard.id ? { ...c, x, y } : c
-          );
-          setComponents(updated);
-          pushHistorySnapshot(updated, connectionsRef.current);
-          setSelectedComponent({ ...existingBoard, x, y });
-          return;
-        }
-      }
+      const boardIdentity =
+        type === "astronics-alpha" ? projectStore.allocateBoardIdentity() : null;
 
       const newComponent: CircuitComponent = {
-        id: `${type}-${Date.now()}`,
+        id: boardIdentity ? boardIdentity.id : `${type}-${Date.now()}`,
         type,
-        name,
+        name: boardIdentity ? boardIdentity.name : name,
         x,
         y,
         rotation: 0,
@@ -663,6 +716,10 @@ export default function App() {
       };
       const updated = [...componentsRef.current, newComponent];
       setComponents(updated);
+      projectStore.updateCircuit(updated, connectionsRef.current);
+      if (boardIdentity && !resolvedActiveBoardIdRef.current) {
+        setActiveBoardId(boardIdentity.id);
+      }
       pushHistorySnapshot(updated, connectionsRef.current);
       setSelectedComponent(newComponent);
     },
@@ -942,23 +999,15 @@ export default function App() {
     if (isSimulating) {
       setIsSimulating(false);
     }
-    runnerRef.current?.stop();
+    runtimeController.stop();
 
-    const freshBoard: CircuitComponent = {
-      id: `astronics-alpha-${Date.now()}`,
-      type: "astronics-alpha",
-      name: "Astronics Alpha",
-      x: 280,
-      y: 140,
-      rotation: 0,
-      properties: {},
-    };
-    const freshComponents = [freshBoard];
+    const freshComponents: CircuitComponent[] = [];
     const freshConnections: CircuitConnection[] = [];
 
+    projectStore.resetToBlank("Untitled Project");
     setComponents(freshComponents);
     setConnections(freshConnections);
-    setSelectedComponent(freshBoard);
+    setSelectedComponent(null);
     pushHistorySnapshot(freshComponents, freshConnections);
 
     setCode("");
@@ -967,11 +1016,11 @@ export default function App() {
     setProjectName("Untitled Project");
     setZoom(100);
 
-    // Redirect directly to the fresh canvas workspace
+    // Redirect directly to the fresh blank canvas workspace
     setCurrentView("studio");
     handleWorkspaceChange("design");
 
-    setAutoSaveNotification("Opened new fresh canvas");
+    setAutoSaveNotification("Opened new blank canvas");
     setTimeout(() => setAutoSaveNotification(null), 3500);
   }, [isSimulating, pushHistorySnapshot]);
 
@@ -1101,49 +1150,88 @@ export default function App() {
   }, [handleUndo, handleRedo, handleUndoCode, handleRedoCode, activeWorkspace, handleRotateComponent, handleDeleteComponent, handleWorkspaceChange]);
 
   const handleAddBoard = useCallback(() => {
+    const existingBoards = componentsRef.current.filter((c) => c.type === "astronics-alpha").length;
+    const identity = projectStore.allocateBoardIdentity();
     const boardComponent: CircuitComponent = {
-      id: `astronics-alpha-${Date.now()}`,
+      id: identity.id,
       type: "astronics-alpha",
-      name: "Astronics Alpha",
-      x: 320,
+      name: identity.name,
+      x: 320 + existingBoards * 460,
       y: 200,
       rotation: 0,
       properties: {},
     };
     const updated = [...componentsRef.current, boardComponent];
     setComponents(updated);
+    projectStore.updateCircuit(updated, connectionsRef.current);
+    setActiveBoardId(identity.id);
     pushHistorySnapshot(updated, connectionsRef.current);
     setSelectedComponent(boardComponent);
   }, [pushHistorySnapshot]);
 
   const handleToggleSimulation = useCallback(() => {
-    setIsSimulating((prev) => {
-      const next = !prev;
+    if (isSimulating) {
       cinematicAudio.unlockOnUserInteraction();
-      if (next) {
-        cinematicAudio.playUsbPlugIn();
-      } else {
-        cinematicAudio.playUsbUnplug();
-      }
-      return next;
-    });
-  }, []);
+      cinematicAudio.playUsbUnplug();
+      runtimeController.stop();
+      setIsSimulating(false);
+      return;
+    }
+
+    const hasBoard = componentsRef.current.some((c) => c.type === "astronics-alpha");
+    if (!hasBoard) {
+      setSerialLogs((prev) => [...prev, "Place an Astronics Alpha on the canvas first."]);
+      setAutoSaveNotification("Place an Astronics Alpha on the canvas first.");
+      setTimeout(() => setAutoSaveNotification(null), 3500);
+      setIsSimulating(false);
+      return;
+    }
+
+    cinematicAudio.unlockOnUserInteraction();
+    cinematicAudio.playUsbPlugIn();
+    projectStore.updateCircuit(componentsRef.current, connectionsRef.current);
+    const sketchToRun = uploadedCode || codeRef.current;
+    void runtimeController
+      .start({ sketchCode: sketchToRun, speed: settings.simulationSpeed })
+      .then((ok) => {
+        if (ok) {
+          setIsSimulating(true);
+        } else {
+          setIsSimulating(false);
+          const diags = runtimeController.getLastDiagnostics();
+          const firstErr = diags.find((d) => d.severity === "error");
+          const msg = firstErr
+            ? `Compile error (Line ${firstErr.line}): ${firstErr.message}`
+            : "Place an Astronics Alpha on the canvas first.";
+          setAutoSaveNotification(msg);
+          setTimeout(() => setAutoSaveNotification(null), 3500);
+        }
+      });
+  }, [isSimulating, uploadedCode, settings.simulationSpeed]);
 
   const handleResetBoard = useCallback(() => {
     cinematicAudio.unlockOnUserInteraction();
     cinematicAudio.playTelemetryStep(1);
     // 1. Reset MCU runtime execution and firmware hardware state (Canvas components & wires stay intact)
-    runnerRef.current?.stop();
-    // Keep DC power rails energized (USB cable stays plugged in delivering steady 5V/3.3V/GND power), but reset MCU GPIO states
-    setIsSimulating(true);
+    runtimeController.stop();
     setMcuPinStates({});
     setMcuPwmValues({});
     setMcuLcdText(null);
+    setActiveSketchPins([]);
 
     // 2. Reset the firmware code in the board
     setCode("");
     setUploadedCode("");
     projectStore.updateActiveSketchCode("");
+
+    const hasBoard = componentsRef.current.some((c) => c.type === "astronics-alpha");
+    if (hasBoard) {
+      void runtimeController
+        .start({ sketchCode: "", speed: settings.simulationSpeed, skipCompile: true })
+        .then((ok) => setIsSimulating(ok));
+    } else {
+      setIsSimulating(false);
+    }
 
     setSerialLogs((prev) => [
       ...prev,
@@ -1160,8 +1248,21 @@ export default function App() {
     }, 4500);
   }, []);
 
+  const handleSelectBoard = useCallback((boardId: string) => {
+    if (resolvedActiveBoardIdRef.current) {
+      projectStore.setBoardFirmware(resolvedActiveBoardIdRef.current, codeRef.current);
+    }
+    setActiveBoardId(boardId);
+    runtimeController.setPrimaryBoardId(boardId);
+    const storedCode = projectStore.getBoardFirmware(boardId);
+    if (storedCode !== undefined) {
+      setCode(storedCode);
+    }
+  }, []);
+
   const handleLoadDemo = useCallback(() => {
-    const boardId = `astronics-alpha-${Date.now()}`;
+    const boardIdentity = projectStore.allocateBoardIdentity();
+    const boardId = boardIdentity.id;
     const ledId = `led-${Date.now() + 1}`;
     const resistorId = `resistor-${Date.now() + 2}`;
 
@@ -1169,7 +1270,7 @@ export default function App() {
       {
         id: boardId,
         type: "astronics-alpha",
-        name: "Astronics Alpha",
+        name: boardIdentity.name,
         x: 280,
         y: 180,
         rotation: 0,
@@ -1253,9 +1354,10 @@ export default function App() {
         );
         projectStore.updateProjectName(template.name);
         pushHistorySnapshot(clonedComponents, clonedConnections);
-        setIsSimulating(true);
-        runnerRef.current?.stop();
-        runnerRef.current?.start(template.code, settings.simulationSpeed);
+        runtimeController.stop();
+        void runtimeController
+          .start({ sketchCode: template.code, speed: settings.simulationSpeed })
+          .then((ok) => setIsSimulating(ok));
         setCurrentView("studio");
         handleWorkspaceChange("design");
         setAutoSaveNotification(`Loaded template: ${template.name}`);
@@ -1343,9 +1445,10 @@ export default function App() {
         );
         projectStore.updateProjectName(preset.name);
         pushHistorySnapshot(clonedComponents, clonedConnections);
-        setIsSimulating(true);
-        runnerRef.current?.stop();
-        runnerRef.current?.start(preset.code, settings.simulationSpeed);
+        runtimeController.stop();
+        void runtimeController
+          .start({ sketchCode: preset.code, speed: settings.simulationSpeed })
+          .then((ok) => setIsSimulating(ok));
         setAutoSaveNotification(`Loaded template: ${preset.name}`);
         setTimeout(() => setAutoSaveNotification(null), 3500);
         window.dispatchEvent(
@@ -1382,10 +1485,13 @@ export default function App() {
       );
       projectStore.updateProjectName(project.name || "Saved Project");
       pushHistorySnapshot(clonedComponents, clonedConnections);
-      setIsSimulating(true);
-      runnerRef.current?.stop();
-      if (pCode.trim()) {
-        runnerRef.current?.start(pCode, settings.simulationSpeed);
+      runtimeController.stop();
+      if (clonedComponents.some((c) => c.type === "astronics-alpha")) {
+        void runtimeController
+          .start({ sketchCode: pCode, speed: settings.simulationSpeed })
+          .then((ok) => setIsSimulating(ok));
+      } else {
+        setIsSimulating(false);
       }
       setCurrentView("studio");
       handleWorkspaceChange("design");
@@ -1400,16 +1506,54 @@ export default function App() {
     [pushHistorySnapshot, settings.simulationSpeed]
   );
 
+  if (currentView === "auth") {
+    return (
+      <AuthPage
+        onBack={() => setCurrentView("home")}
+        onSuccess={(user) => {
+          setCurrentUser(user);
+          setCurrentView("home");
+        }}
+      />
+    );
+  }
+
   if (currentView === "home") {
     return (
-      <AstroniaHomePage
-        onLaunchStudio={() => {
-          openStudioTourPendingRef.current = true;
-          setCurrentView("studio");
-        }}
-        onLoadTemplate={handleLoadTemplate}
-        onLoadSavedProject={handleLoadSavedProject}
-      />
+      <>
+        <AstroniaHomePage
+          onLaunchStudio={() => {
+            openStudioTourPendingRef.current = true;
+            setCurrentView("studio");
+          }}
+          onLoadTemplate={handleLoadTemplate}
+          onLoadSavedProject={handleLoadSavedProject}
+          currentUser={currentUser}
+          onOpenAuth={() => setCurrentView("auth")}
+          onOpenProfile={() => (currentUser ? setIsProfileModalOpen(true) : setCurrentView("auth"))}
+        />
+        <AuthModal
+          isOpen={isAuthModalOpen}
+          onClose={() => setIsAuthModalOpen(false)}
+          onSuccess={(user) => setCurrentUser(user)}
+        />
+        {currentUser && (
+          <ProfilePageModal
+            isOpen={isProfileModalOpen}
+            onClose={() => setIsProfileModalOpen(false)}
+            user={currentUser}
+            onUpdateUser={async (updated) => {
+              const res = await updateUserProfile(updated);
+              setCurrentUser(res.user);
+            }}
+            onLogout={async () => {
+              await signOutUser();
+              setCurrentUser(null);
+              setIsProfileModalOpen(false);
+            }}
+          />
+        )}
+      </>
     );
   }
 
@@ -1634,14 +1778,18 @@ export default function App() {
                 code={code}
                 onCodeChange={setCode}
                 onUploadCode={handleUploadCode}
+                boards={alphaBoards}
+                activeBoardId={resolvedActiveBoardId}
+                onSelectBoard={handleSelectBoard}
                 serialLogs={serialLogs}
                 onClearSerial={() => setSerialLogs([])}
                 onSendSerial={(text) => {
                   setSerialLogs((prev) => [...prev, `[TX] > ${text}`]);
-                  runnerRef.current?.sendSerialInput(text);
+                  runtimeController.sendSerialInput(text, resolvedActiveBoardId ?? undefined);
                 }}
                 pinStates={mcuPinStates}
                 pwmValues={mcuPwmValues}
+                activeSketchPins={activeSketchPins}
                 isSimulating={isSimulating}
                 allComponents={components}
                 connections={connections}
@@ -1687,6 +1835,8 @@ export default function App() {
                 isSimulating={isSimulating}
                 mcuPinStates={mcuPinStates}
                 mcuPwmValues={mcuPwmValues}
+                boardPinStates={boardPinStates}
+                boardPwmValues={boardPwmValues}
                 mcuLcdText={mcuLcdText}
                 isAutoRotate={isTurntableActive}
                 onToggleAutoRotate={() => setIsTurntableActive((prev) => !prev)}
@@ -1710,7 +1860,7 @@ export default function App() {
               ? "bg-[#262626] border-[#383838] text-gray-200"
               : "bg-[#dfcebd] border-[#cfbea9] text-[#2d1d14]"
               }`}>
-              <span className={`w-2 h-2 rounded-full ${isDark ? "bg-emerald-500 animate-pulse" : "bg-[#15803d]"}`} />
+              <span className={`w-2 h-2 rounded-[2px] ${isDark ? "bg-emerald-500 animate-pulse" : "bg-[#15803d]"}`} />
               <span>Ready</span>
             </div>
             <span className={isDark ? "text-gray-400" : "text-[#6d5543]"}>

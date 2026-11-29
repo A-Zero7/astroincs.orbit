@@ -1002,7 +1002,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
         className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark ? "hover:bg-[#383838] active:bg-[#4a4a4a]" : "hover:bg-[#c9b7a4] active:bg-[#967d67]"}`}
         aria-label="Drag sideways to resize component panel"
       >
-        <div className={`w-0.5 h-7 rounded-full transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
+        <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
       </div>
 
       {/* =========================================================
@@ -1112,7 +1112,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
             className="w-full h-3 -mt-1 cursor-row-resize flex items-center justify-center group select-none relative z-30"
             aria-label="Drag up or down to resize bottom drawer"
           >
-            <div className={`w-16 h-1 rounded-full transition-all ${isDark ? "bg-[#383838] group-hover:bg-[#4a4a4a] group-hover:h-1.5" : "bg-[#c8bba8] group-hover:bg-[#432616] group-hover:h-1.5"}`} />
+            <div className={`w-16 h-1 rounded-sm transition-all ${isDark ? "bg-[#383838] group-hover:bg-[#4a4a4a] group-hover:h-1.5" : "bg-[#c8bba8] group-hover:bg-[#432616] group-hover:h-1.5"}`} />
           </div>
 
           <div className="flex items-center justify-between px-2 relative py-0.5" style={{ padding: "2px 16px" }}>
@@ -1151,7 +1151,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
                   <span className="opacity-60 text-[12px]">(0)</span>
                 )}
                 {activeBottomTab === "errors" && (
-                  <span className={`absolute bottom-0 left-0 right-0 h-0.5 rounded-full ${isDark ? "bg-gray-200" : "bg-[#2d1d14]"}`} />
+                  <span className={`absolute bottom-0 left-0 right-0 h-0.5 rounded-sm ${isDark ? "bg-gray-200" : "bg-[#2d1d14]"}`} />
                 )}
               </button>
 
@@ -1176,7 +1176,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
               >
                 Assembly Guide
                 {activeBottomTab === "assembly" && (
-                  <span className={`absolute bottom-0 left-0 right-0 h-0.5 rounded-full ${isDark ? "bg-gray-200" : "bg-[#2d1d14]"}`} />
+                  <span className={`absolute bottom-0 left-0 right-0 h-0.5 rounded-sm ${isDark ? "bg-gray-200" : "bg-[#2d1d14]"}`} />
                 )}
               </button>
             </div>
@@ -1470,7 +1470,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
               }`}
             aria-label="Drag sideways to resize Properties panel"
           >
-            <div className={`w-0.5 h-7 rounded-full transition-all ${isDark
+            <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark
               ? "bg-[#2a2a2a] group-hover:bg-[#444444] group-hover:h-12"
               : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"
               }`} />

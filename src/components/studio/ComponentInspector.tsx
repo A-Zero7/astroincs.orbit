@@ -1176,7 +1176,7 @@ export const ComponentInspector: React.FC<ComponentInspectorProps> = ({
                       key={item.name}
                       type="button"
                       onClick={() => onPropertyChange(selectedComponent.id, "color", item.name.toLowerCase())}
-                      className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all cursor-pointer ${isSelected
+                      className={`w-7 h-7 rounded-[4px] border flex items-center justify-center transition-all cursor-pointer ${isSelected
                         ? "border-2 border-[#432616] ring-2 ring-[#432616]/30 scale-110 shadow-sm"
                         : "border-[#cfbea9] hover:scale-105 opacity-90 hover:opacity-100"
                         }`}

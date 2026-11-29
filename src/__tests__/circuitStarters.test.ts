@@ -1,39 +1,17 @@
 import { describe, it, expect } from "vitest";
 import { PROJECT_PRESETS } from "../core/templates/projectTemplates";
+import { compilerService } from "../core/firmware/compilerService";
+import { solveCircuitElectrically } from "../core/simulation/electricalSolver";
+import {
+  TEMPLATE_COMPONENT_DIMENSIONS,
+  getComponentBoundingBox,
+  boxesIntersect,
+  minGapBetweenBoxes,
+  estimate2DPinPosition,
+  segmentIntersectsBox,
+} from "../core/templates/templateRouting";
 
-// Component bounding box dimensions based on ComponentVisuals SVG and board layout
-const COMPONENT_DIMENSIONS: Record<string, { width: number; height: number }> = {
-  "astronics-alpha": { width: 420, height: 374 },
-  "breadboard": { width: 528, height: 274 },
-  "ultrasonic": { width: 160, height: 100 },
-  "servo": { width: 130, height: 120 },
-  "dc-motor": { width: 120, height: 114 },
-  "battery-9v": { width: 100, height: 120 },
-  "led": { width: 100, height: 120 },
-  "resistor": { width: 130, height: 50 },
-  "push-button": { width: 90, height: 90 },
-  "buzzer": { width: 100, height: 100 },
-  "dht11": { width: 90, height: 100 },
-  "oled": { width: 190, height: 150 },
-  "potentiometer": { width: 100, height: 110 },
-  "photoresistor": { width: 90, height: 90 },
-  "slide-switch": { width: 90, height: 70 },
-  "lcd-16x2": { width: 200, height: 100 },
-};
-
-function doBoxesIntersect(
-  boxA: { left: number; top: number; right: number; bottom: number },
-  boxB: { left: number; top: number; right: number; bottom: number }
-): boolean {
-  return !(
-    boxA.right <= boxB.left ||
-    boxA.left >= boxB.right ||
-    boxA.bottom <= boxB.top ||
-    boxA.top >= boxB.bottom
-  );
-}
-
-describe("Circuit Starters (2D Design & IDE Firmware)", () => {
+describe("Circuit Starters (2D Design, Routing & IDE Firmware)", () => {
   const STARTER_IDS = [
     "template-smart",
     "template-rover",
@@ -63,58 +41,98 @@ describe("Circuit Starters (2D Design & IDE Firmware)", () => {
     describe(`Starter: ${starterId}`, () => {
       const preset = PROJECT_PRESETS[starterId]!;
 
-      it("should have metadata, valid components and connections", () => {
+      it("should have metadata, valid components, and compilable firmware", async () => {
         expect(preset.name).toBeTruthy();
         expect(preset.description).toBeTruthy();
         expect(preset.components.length).toBeGreaterThanOrEqual(2);
         expect(preset.code).toContain("setup()");
         expect(preset.code).toContain("loop()");
+
+        const compileResult = await compilerService.compile(preset.code);
+        expect(
+          compileResult.success,
+          `Compilation failed in ${starterId}: ${compileResult.diagnostics.map((d) => `L${d.line}: ${d.message}`).join("; ")}`
+        ).toBe(true);
       });
 
-      it("should NOT overlap any component with any other component (Zero Bounding-Box Overlap)", () => {
+      it("should snap all components to 20px grid with >= 40px clearance gaps and zero overlap", () => {
         const comps = preset.components;
+
+        for (const comp of comps) {
+          expect(TEMPLATE_COMPONENT_DIMENSIONS[comp.type]).toBeDefined();
+          expect(
+            comp.x % 20,
+            `Component ${comp.id} x=${comp.x} is not aligned to 20px grid in ${starterId}`
+          ).toBe(0);
+          expect(
+            comp.y % 20,
+            `Component ${comp.id} y=${comp.y} is not aligned to 20px grid in ${starterId}`
+          ).toBe(0);
+        }
 
         for (let i = 0; i < comps.length; i++) {
           const compA = comps[i]!;
-          const dimA = COMPONENT_DIMENSIONS[compA.type] ?? { width: 100, height: 100 };
-          const boxA = {
-            left: compA.x,
-            top: compA.y,
-            right: compA.x + dimA.width,
-            bottom: compA.y + dimA.height,
-          };
+          const boxA = getComponentBoundingBox(compA);
 
           for (let j = i + 1; j < comps.length; j++) {
             const compB = comps[j]!;
-            const dimB = COMPONENT_DIMENSIONS[compB.type] ?? { width: 100, height: 100 };
-            const boxB = {
-              left: compB.x,
-              top: compB.y,
-              right: compB.x + dimB.width,
-              bottom: compB.y + dimB.height,
-            };
+            const boxB = getComponentBoundingBox(compB);
 
-            const overlaps = doBoxesIntersect(boxA, boxB);
+            const overlaps = boxesIntersect(boxA, boxB);
             expect(
               overlaps,
               `Collision detected between "${compA.name}" (${compA.type} at [${compA.x}, ${compA.y}]) and "${compB.name}" (${compB.type} at [${compB.x}, ${compB.y}]) in ${starterId}`
             ).toBe(false);
+
+            const gap = minGapBetweenBoxes(boxA, boxB);
+            expect(
+              gap,
+              `Clearance gap between "${compA.name}" and "${compB.name}" is ${gap}px (< 40px) in ${starterId}`
+            ).toBeGreaterThanOrEqual(40);
           }
         }
       });
 
-      it("should have valid connection endpoints referring to existing components", () => {
-        const compIds = new Set(preset.components.map((c) => c.id));
+      it("should have valid endpoints, orthogonal waypoints, and zero wires crossing unrelated components", () => {
+        const compMap = new Map(preset.components.map((c) => [c.id, c]));
+
         for (const conn of preset.connections) {
+          const fromComp = compMap.get(conn.from.componentId);
+          const toComp = compMap.get(conn.to.componentId);
+          expect(fromComp, `Missing 'from' component ${conn.from.componentId}`).toBeDefined();
+          expect(toComp, `Missing 'to' component ${conn.to.componentId}`).toBeDefined();
+
           expect(
-            compIds.has(conn.from.componentId),
-            `Connection ${conn.id} from.componentId '${conn.from.componentId}' not found in ${starterId}`
+            conn.waypoints && conn.waypoints.length > 0,
+            `Wire ${conn.id} in ${starterId} is missing orthogonal waypoints`
           ).toBe(true);
-          expect(
-            compIds.has(conn.to.componentId),
-            `Connection ${conn.id} to.componentId '${conn.to.componentId}' not found in ${starterId}`
-          ).toBe(true);
+
+          const pts = [
+            estimate2DPinPosition(fromComp!, conn.from.pinId),
+            ...(conn.waypoints ?? []),
+            estimate2DPinPosition(toComp!, conn.to.pinId),
+          ];
+
+          const unrelatedBoxes = preset.components
+            .filter((c) => c.id !== fromComp!.id && c.id !== toComp!.id)
+            .map((c) => ({ comp: c, box: getComponentBoundingBox(c, 4) }));
+
+          for (let i = 0; i < pts.length - 1; i++) {
+            for (const { comp, box } of unrelatedBoxes) {
+              const hits = segmentIntersectsBox(pts[i]!, pts[i + 1]!, box);
+              expect(
+                hits,
+                `Wire ${conn.id} segment ${i} crosses unrelated component ${comp.id} in ${starterId}`
+              ).toBe(false);
+            }
+          }
         }
+      });
+
+      it("should solve without short circuits or unprotected LEDs", () => {
+        const result = solveCircuitElectrically(preset.components, preset.connections);
+        expect(result.success).toBe(true);
+        expect(result.shortCircuitDetected).toBe(false);
       });
     });
   });

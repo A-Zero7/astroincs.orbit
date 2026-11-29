@@ -141,7 +141,9 @@ export function solveCircuitElectrically(
   connections: CircuitConnection[],
   mcuPinStates: Record<string, boolean> = {},
   buttonStates: Record<string, boolean> = {},
-  mcuPwmValues: Record<string, number> = {}
+  mcuPwmValues: Record<string, number> = {},
+  boardPinStates: Record<string, Record<string, boolean>> = {},
+  boardPwmValues: Record<string, Record<string, number>> = {}
 ): ElectricalSolverResult {
   const ds = new DisjointSet();
   const pinKey = (compId: string, pinId: string) => `${compId}:${pinId}`;
@@ -169,6 +171,16 @@ export function solveCircuitElectrically(
       ds.union(pinKey(comp.id, "ICSP_MOSI"), pinKey(comp.id, "D11"));
       ds.union(pinKey(comp.id, "ICSP_SCK"), pinKey(comp.id, "D13"));
       ds.union(pinKey(comp.id, "ICSP_RST"), pinKey(comp.id, "RST"));
+      // Digital pin aliases D0..D13 <-> 0..13
+      for (let d = 0; d <= 13; d++) {
+        ds.union(pinKey(comp.id, `D${d}`), pinKey(comp.id, String(d)));
+      }
+      // Analog pin aliases A0..A5 <-> 14..19 and I2C SDA/SCL
+      for (let a = 0; a <= 5; a++) {
+        ds.union(pinKey(comp.id, `A${a}`), pinKey(comp.id, String(14 + a)));
+      }
+      ds.union(pinKey(comp.id, "SDA"), pinKey(comp.id, "A4"));
+      ds.union(pinKey(comp.id, "SCL"), pinKey(comp.id, "A5"));
     } else if (comp.type === "resistor") {
       // Alias pin1 <-> terminal1 and pin2 <-> terminal2
       ds.union(pinKey(comp.id, "pin1"), pinKey(comp.id, "terminal1"));
@@ -197,9 +209,19 @@ export function solveCircuitElectrically(
         for (let i = 0; i < botHoles.length - 1; i++) {
           ds.union(pinKey(comp.id, `${botHoles[i]!}${col}`), pinKey(comp.id, `${botHoles[i + 1]!}${col}`));
         }
+        // Uppercase hole aliases (A1..J30)
+        for (const h of [...topHoles, ...botHoles]) {
+          ds.union(pinKey(comp.id, `${h}${col}`), pinKey(comp.id, `${h.toUpperCase()}${col}`));
+        }
       }
       // Power rails (+ / -) run horizontally
       const isSplitRails = comp.properties["rails"] === "split";
+      for (let col = 1; col <= 30; col++) {
+        ds.union(pinKey(comp.id, `p1_${col}`), pinKey(comp.id, `top_pos_${col}`));
+        ds.union(pinKey(comp.id, `n1_${col}`), pinKey(comp.id, `top_neg_${col}`));
+        ds.union(pinKey(comp.id, `p2_${col}`), pinKey(comp.id, `bot_pos_${col}`));
+        ds.union(pinKey(comp.id, `n2_${col}`), pinKey(comp.id, `bot_neg_${col}`));
+      }
       for (let col = 1; col < 30; col++) {
         if (isSplitRails && col === 15) continue; // Split midpoint isolation
         ds.union(pinKey(comp.id, `p1_${col}`), pinKey(comp.id, `p1_${col + 1}`));
@@ -329,17 +351,28 @@ export function solveCircuitElectrically(
       const p3v3 = ds.find(pinKey(comp.id, "3V3"));
       setFixed(p3v3, 3.3);
 
-      // Driven MCU Output Pins
+      // Driven MCU Output Pins (digital D0..D13 + analog-as-digital A0..A5)
+      const activePins = boardPinStates[comp.id] ?? mcuPinStates;
+      const activePwms = boardPwmValues[comp.id] ?? mcuPwmValues;
       for (let pinNum = 0; pinNum <= 13; pinNum++) {
         const pinNameD = `D${pinNum}`;
         const pinNet = ds.find(pinKey(comp.id, pinNameD));
-        if (mcuPinStates[pinNameD] !== undefined || mcuPinStates[String(pinNum)] !== undefined) {
-          const isHigh = Boolean(mcuPinStates[pinNameD] ?? mcuPinStates[String(pinNum)]);
+        if (activePins[pinNameD] !== undefined || activePins[String(pinNum)] !== undefined) {
+          const isHigh = Boolean(activePins[pinNameD] ?? activePins[String(pinNum)]);
           setFixed(pinNet, isHigh ? 5.0 : 0.0);
-        } else if (mcuPwmValues[pinNameD] !== undefined || mcuPwmValues[String(pinNum)] !== undefined) {
-          const pwm = mcuPwmValues[pinNameD] ?? mcuPwmValues[String(pinNum)] ?? 0;
+        } else if (activePwms[pinNameD] !== undefined || activePwms[String(pinNum)] !== undefined) {
+          const pwm = activePwms[pinNameD] ?? activePwms[String(pinNum)] ?? 0;
           const avgV = (pwm / 255) * 5.0;
           setFixed(pinNet, avgV);
+        }
+      }
+      for (let a = 0; a <= 5; a++) {
+        const aName = `A${a}`;
+        const aNum = String(14 + a);
+        const aNet = ds.find(pinKey(comp.id, aName));
+        if (activePins[aName] !== undefined || activePins[aNum] !== undefined) {
+          const isHigh = Boolean(activePins[aName] ?? activePins[aNum]);
+          setFixed(aNet, isHigh ? 5.0 : 0.0);
         }
       }
     } else if (comp.type === "battery-9v") {

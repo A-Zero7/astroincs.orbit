@@ -12,6 +12,8 @@ export interface SavedProjectItem {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   code: string;
+  boardFirmware?: Record<string, string> | undefined;
+  nextBoardSeq?: number | undefined;
 }
 
 const STORAGE_KEY_SAVED_PROJECTS = "astronia_saved_projects";

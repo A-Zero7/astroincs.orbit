@@ -1,7 +1,7 @@
 import type { OrbitProject } from "./projectTypes";
 import {
+  computeNextBoardSeq,
   createBlankProject,
-  loadProjectFromStorage,
   saveProjectToStorage,
 } from "./projectPersistence";
 import type { CircuitComponent, CircuitConnection } from "../types/circuit";
@@ -16,7 +16,7 @@ export class ProjectStore {
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    this.project = loadProjectFromStorage();
+    this.project = createBlankProject();
   }
 
   public getProject(): OrbitProject {
@@ -64,9 +64,44 @@ export class ProjectStore {
   }
 
   // --- Circuit Subsystem ---
+  public allocateBoardIdentity(): { id: string; name: string } {
+    const seq = computeNextBoardSeq(
+      this.project.circuit.components,
+      this.project.nextBoardSeq ?? 1
+    );
+    const id = `alpha-${seq}`;
+    const name = `Astronics Alpha ${seq}`;
+    this.project.nextBoardSeq = seq + 1;
+    this.notify();
+    return { id, name };
+  }
+
+  public getBoardFirmware(boardId: string): string {
+    const map = this.project.boardFirmware;
+    if (map && typeof map[boardId] === "string") {
+      return map[boardId]!;
+    }
+    return this.getActiveSketch()?.code ?? "";
+  }
+
+  public setBoardFirmware(boardId: string, newCode: string) {
+    if (!this.project.boardFirmware) {
+      this.project.boardFirmware = {};
+    }
+    this.project.boardFirmware[boardId] = newCode;
+    this.notify();
+  }
+
   public setCircuit(components: CircuitComponent[], connections: CircuitConnection[]) {
     this.project.circuit.components = components;
     this.project.circuit.connections = connections;
+    this.project.nextBoardSeq = computeNextBoardSeq(
+      components,
+      this.project.nextBoardSeq ?? 1
+    );
+    if (!this.project.boardFirmware) {
+      this.project.boardFirmware = {};
+    }
     this.notify();
   }
 

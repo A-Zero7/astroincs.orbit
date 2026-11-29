@@ -1,5 +1,62 @@
-import type { SignalSample, SignalListener, SignalBatchListener, SignalTelemetry } from './signalTypes';
+import type {
+  SignalSample,
+  SignalListener,
+  SignalBatchListener,
+  SignalTelemetry,
+  SerialPlotPoint,
+  SerialPlotListener,
+} from './signalTypes';
 import { SignalHistoryRingBuffer } from './signalHistory';
+
+/**
+ * Parses a line emitted by Serial.print/println() or a physical Web Serial port
+ * into numeric plotter series. Supports:
+ * - single number: "512" -> [{ label: "Series 1", value: 512 }]
+ * - delimited multi-series: "10, 20, 30" or "10\t20" or "10 20"
+ * - label:value pairs: "Temp:24.5, Hum:50" or "A0: 512"
+ * Returns [] for non-numeric status/boot text.
+ */
+export function parseSerialPlotterLine(rawLine: string): Array<{ label: string; value: number }> {
+  let line = rawLine.trim();
+  if (!line) return [];
+
+  // Strip optional timestamp prefix like "[12:34:56] " or "[12:34:56 PM] "
+  line = line.replace(/^\[[^\]]+\]\s*/, '').trim();
+  if (!line) return [];
+
+  // Ignore known internal diagnostic prefixes
+  if (/^\[(Boot|Flash|Core|Virtual MCU|WebSerial|Upload|TX|RX|RST|EMULATION)/i.test(line)) {
+    return [];
+  }
+
+  // Case 1: label:value or label=value pairs (separated by comma, tab, or whitespace)
+  const pairRegex = /([A-Za-z_][A-Za-z0-9_ .-]{0,24}?)\s*[:=]\s*(-?\d+(?:\.\d+)?)/g;
+  const pairs: Array<{ label: string; value: number }> = [];
+  let remainder = line;
+  let match: RegExpExecArray | null;
+  while ((match = pairRegex.exec(line)) !== null) {
+    const label = match[1]?.trim();
+    const num = Number(match[2]);
+    if (label && Number.isFinite(num)) {
+      pairs.push({ label, value: num });
+      remainder = remainder.replace(match[0], '');
+    }
+  }
+  if (pairs.length > 0 && /^[\s,;\t|]*$/.test(remainder)) {
+    return pairs;
+  }
+
+  // Case 2: Pure numeric single or delimited multi-series (comma, tab, or whitespace separated)
+  const parts = line.split(/[\s,\t;]+/).filter(Boolean);
+  if (parts.length > 0 && parts.every((p) => /^-?\d+(?:\.\d+)?$/.test(p))) {
+    return parts.map((p, idx) => ({
+      label: `Series ${idx + 1}`,
+      value: Number(p),
+    }));
+  }
+
+  return [];
+}
 
 /**
  * Central Real-Time Signal Bus for Astronia IDE.
@@ -12,6 +69,11 @@ export class SignalBus {
   private listeners: Map<string, Set<SignalListener>> = new Map();
   private globalListeners: Set<SignalBatchListener> = new Set();
   private latestSamples: Map<string, SignalSample> = new Map();
+
+  private serialSeries: string[] = [];
+  private serialPoints: SerialPlotPoint[] = [];
+  private serialListeners: Set<SerialPlotListener> = new Set();
+  private readonly maxSerialPoints = 600;
 
   constructor(private bufferCapacity: number = 4096) {}
 
@@ -56,6 +118,51 @@ export class SignalBus {
     if (this.globalListeners.size > 0) {
       this.globalListeners.forEach(fn => fn(batchMap));
     }
+  }
+
+  /**
+   * Parses and publishes a serial line for the Serial Plotter if it contains numeric series.
+   */
+  public publishSerialLine(line: string, timestampMs: number = Date.now()): boolean {
+    const parsed = parseSerialPlotterLine(line);
+    if (parsed.length === 0) return false;
+
+    const values: Record<string, number> = {};
+    for (const entry of parsed) {
+      values[entry.label] = entry.value;
+      if (!this.serialSeries.includes(entry.label)) {
+        this.serialSeries = [...this.serialSeries, entry.label];
+      }
+    }
+
+    const point: SerialPlotPoint = { timestampMs, values };
+    this.serialPoints.push(point);
+    if (this.serialPoints.length > this.maxSerialPoints) {
+      this.serialPoints.shift();
+    }
+
+    this.serialListeners.forEach((fn) => fn(point));
+    return true;
+  }
+
+  public getSerialSeriesNames(): string[] {
+    return [...this.serialSeries];
+  }
+
+  public getSerialPlotPoints(): SerialPlotPoint[] {
+    return [...this.serialPoints];
+  }
+
+  public subscribeSerial(listener: SerialPlotListener): () => void {
+    this.serialListeners.add(listener);
+    return () => {
+      this.serialListeners.delete(listener);
+    };
+  }
+
+  public clearSerialPlotter(): void {
+    this.serialSeries = [];
+    this.serialPoints = [];
   }
 
   /**
@@ -124,6 +231,7 @@ export class SignalBus {
   public reset(): void {
     this.histories.forEach(h => h.clear());
     this.latestSamples.clear();
+    this.clearSerialPlotter();
   }
 
   /**

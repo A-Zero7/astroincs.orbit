@@ -62,7 +62,6 @@ const TYPO_MAP: Record<string, string> = {
   delaye: "delay",
   Delay: "delay",
   delaymicroseconds: "delayMicroseconds",
-  delayMicroseconds: "delayMicroseconds",
   "serial.begin": "Serial.begin",
   "serial.print": "Serial.print",
   "serial.println": "Serial.println",
@@ -111,6 +110,7 @@ const BUILTIN_SYMBOLS = new Set([
   "bitRead", "bitWrite", "bitSet", "bitClear", "bit",
   // Popular Arduino Libraries & Classes
   "Servo", "LiquidCrystal", "LiquidCrystal_I2C", "Adafruit_SSD1306", "Adafruit_GFX", "DHT",
+  "SSD1306_SWITCHCAPVCC", "AlphaTempSensor",
 ]);
 
 const CPP_KEYWORDS = new Set([
@@ -123,6 +123,7 @@ const TYPE_NAMES = new Set([
   "void", "int", "float", "double", "char", "bool", "boolean", "long", "short",
   "unsigned", "signed", "byte", "uint8_t", "uint16_t", "uint32_t", "int8_t", "int16_t", "int32_t",
   "String", "auto", "size_t", "Servo", "LiquidCrystal", "LiquidCrystal_I2C",
+  "Adafruit_SSD1306", "Adafruit_GFX", "DHT", "AlphaTempSensor",
 ]);
 
 const BINARY_OPERATORS = new Set([
@@ -147,11 +148,7 @@ export class CompilerService {
   }
 
   private checkNativeToolchainAvailability(): void {
-    if (typeof window !== "undefined" && (window as any).electronBridge?.hasAvrGcc) {
-      this.hasNativeToolchain = true;
-    } else {
-      this.hasNativeToolchain = false;
-    }
+    this.hasNativeToolchain = false;
   }
 
   /**
@@ -696,7 +693,7 @@ export class CompilerService {
         continue;
       }
 
-      // Track function headers: [type] [name] ( [params] )
+      // Track function headers & constructor object declarations: [type] [name] ( [params] )
       if (
         scopeStack.length === 1 &&
         (tok.type === "KEYWORD" || TYPE_NAMES.has(tok.value)) &&
@@ -704,9 +701,23 @@ export class CompilerService {
         tokens[i + 1]?.type === "IDENTIFIER" &&
         tokens[i + 2]?.value === "("
       ) {
-        const funcName = tokens[i + 1]!.value;
-        currentFunction = funcName;
-        globalSymbols.add(funcName);
+        const declName = tokens[i + 1]!.value;
+        globalSymbols.add(declName);
+
+        // Scan past matching ')' to see if followed by ';' (constructor declaration) vs '{' (function definition)
+        let j = i + 3;
+        let dParen = 1;
+        while (j < tokenCount && dParen > 0) {
+          if (tokens[j]!.value === "(") dParen++;
+          else if (tokens[j]!.value === ")") dParen--;
+          j++;
+        }
+        if (tokens[j]?.value === ";") {
+          i = j + 1;
+          continue;
+        }
+
+        currentFunction = declName;
         i += 3;
 
         pendingFuncScope = new Set<string>();
@@ -724,6 +735,32 @@ export class CompilerService {
             pendingFuncScope.add(tokens[i + 1]!.value);
             i += 2;
             continue;
+          }
+          i++;
+        }
+        continue;
+      }
+
+      // Advance past control-flow condition headers so expressions inside () never swallow subsequent { declarations
+      if ((tok.value === "while" || tok.value === "if" || tok.value === "switch") && tokens[i + 1]?.value === "(") {
+        i += 2;
+        let cDepth = 1;
+        while (i < tokenCount && cDepth > 0) {
+          if (tokens[i]!.value === "(") cDepth++;
+          else if (tokens[i]!.value === ")") cDepth--;
+          else if (tokens[i]!.type === "IDENTIFIER") {
+            const condId = tokens[i]!.value;
+            const isMember = i > 0 && tokens[i - 1]?.value === ".";
+            if (!isMember && !isDeclared(condId) && !TYPO_MAP[condId]) {
+              diagnostics.push({
+                file: fileName,
+                line: tokens[i]!.line,
+                column: tokens[i]!.col,
+                message: `Use of undeclared identifier '${condId}'`,
+                severity: "error",
+                sourceLine: rawLines[tokens[i]!.line - 1],
+              });
+            }
           }
           i++;
         }
@@ -1035,6 +1072,10 @@ export class CompilerService {
           const eTok = tokens[eIdx]!;
           if (eTok.value === "(" || eTok.value === "{" || eTok.value === "[") pDepth++;
           else if (eTok.value === ")" || eTok.value === "}" || eTok.value === "]") pDepth--;
+
+          if (pDepth < 0) {
+            break;
+          }
 
           if (pDepth === 0) {
             if (eTok.value === ";") {

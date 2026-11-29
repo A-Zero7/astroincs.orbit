@@ -244,6 +244,14 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
     e.target.value = "";
   };
 
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (el) {
+      el.setAttribute("webkitdirectory", "");
+      el.setAttribute("directory", "");
+    }
+  }, []);
+
   // Open Folder from device
   const handleOpenFolder = async () => {
     setActiveMenu(null);
@@ -347,9 +355,6 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
       <input
         ref={folderInputRef}
         type="file"
-        // @ts-ignore
-        webkitdirectory=""
-        directory=""
         multiple
         className="hidden"
         onChange={handleFolderInputChange}

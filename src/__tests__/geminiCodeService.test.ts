@@ -1,18 +1,30 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { GeminiCodeService, formatGeminiErrorMessage, isGeminiApiKeyError } from "../core/ai/geminiCodeService";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  GeminiCodeService,
+  formatGeminiErrorMessage,
+  isGeminiAbortError,
+  isGeminiApiKeyError,
+} from "../core/ai/geminiCodeService";
+import { GEMINI_MODEL_CONFIG, getGeminiModelCandidates } from "../core/ai/modelConfig";
 import type { CompilationDiagnostic } from "../core/firmware/compilerService";
 
-const mockGenerateContent = vi.fn();
+const mockGenerateContentStream = vi.fn();
 
 vi.mock("@google/genai", () => {
   return {
     GoogleGenAI: class MockGoogleGenAI {
       models = {
-        generateContent: mockGenerateContent,
+        generateContentStream: mockGenerateContentStream,
       };
     },
   };
 });
+
+async function* chunksOf(parts: string[]): AsyncGenerator<{ text: string }> {
+  for (const text of parts) {
+    yield { text };
+  }
+}
 
 describe("GeminiCodeService", () => {
   let service: GeminiCodeService;
@@ -38,6 +50,25 @@ describe("GeminiCodeService", () => {
     });
     vi.stubGlobal("localStorage", storageObj);
     service = GeminiCodeService.getInstance();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("centralized modelConfig", () => {
+    it("uses stable default Gemini 2.5 Flash primary and Lite fallback without deprecated IDs", () => {
+      expect(GEMINI_MODEL_CONFIG.primaryModel).toBe("gemini-2.5-flash");
+      expect(GEMINI_MODEL_CONFIG.fallbackModels).toEqual(["gemini-2.5-flash-lite"]);
+      expect(GEMINI_MODEL_CONFIG.maxOutputTokens).toBe(4096);
+      expect(GEMINI_MODEL_CONFIG.firstTokenTimeoutMs).toBe(20_000);
+      const candidates = getGeminiModelCandidates();
+      expect(candidates[0]).toBe("gemini-2.5-flash");
+      expect(candidates).toContain("gemini-2.5-flash-lite");
+      for (const id of candidates) {
+        expect(id).not.toMatch(/gemini-1\.5|gemini-2\.0|gemini-3\.8-flash/);
+      }
+    });
   });
 
   describe("resolveApiKey", () => {
@@ -91,32 +122,116 @@ describe("GeminiCodeService", () => {
     });
   });
 
-  describe("generateSketch", () => {
+  describe("generateSketch (streaming)", () => {
     it("throws error if no API key is provided or found", async () => {
       await expect(
         service.generateSketch({ prompt: "Blink an LED on pin 13" })
       ).rejects.toThrow(/Gemini API Key missing/i);
     });
 
-    it("generates sketch using gemini-3.8-flash and returns clean code", async () => {
-      mockGenerateContent.mockResolvedValueOnce({
-        text: "```cpp\nvoid setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(13, HIGH);\n}\n```",
-      });
+    it("streams chunks with onChunk using configured primary model and returns clean code", async () => {
+      mockGenerateContentStream.mockResolvedValueOnce(
+        chunksOf([
+          "```cpp\nvoid setup() {\n",
+          "  pinMode(13, OUTPUT);\n}\n",
+          "void loop() {\n  digitalWrite(13, HIGH);\n}\n```",
+        ])
+      );
 
+      const seenPartials: string[] = [];
       const result = await service.generateSketch({
         prompt: "Blink LED",
         circuitContext: ["Red LED (Pin 13)"],
         apiKey: "test-valid-key",
+        onChunk: (partial) => seenPartials.push(partial),
       });
 
-      expect(mockGenerateContent).toHaveBeenCalledTimes(1);
-      const firstCall = mockGenerateContent.mock.calls[0];
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(1);
+      const firstCall = mockGenerateContentStream.mock.calls[0];
       expect(firstCall).toBeDefined();
-      const callArgs = firstCall![0] as { model: string; contents: string };
-      expect(callArgs.model).toBe("gemini-3.8-flash");
+      const callArgs = firstCall![0] as {
+        model: string;
+        contents: string;
+        config: { maxOutputTokens: number; abortSignal: AbortSignal };
+      };
+      expect(callArgs.model).toBe(GEMINI_MODEL_CONFIG.primaryModel);
+      expect(callArgs.config.maxOutputTokens).toBe(4096);
+      expect(callArgs.config.abortSignal).toBeInstanceOf(AbortSignal);
       expect(callArgs.contents).toContain("Blink LED");
       expect(callArgs.contents).toContain("Red LED (Pin 13)");
-      expect(result).toBe("void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(13, HIGH);\n}");
+      expect(seenPartials.length).toBe(3);
+      expect(seenPartials[2]).toContain("digitalWrite(13, HIGH);");
+      expect(result).toBe(
+        "void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(13, HIGH);\n}"
+      );
+    });
+
+    it("falls back to secondary model if primary stream fails with transient error", async () => {
+      mockGenerateContentStream
+        .mockRejectedValueOnce(new Error("Service unavailable 503"))
+        .mockResolvedValueOnce(chunksOf(["```cpp\nvoid setup() {}\nvoid loop() {}\n```"]));
+
+      const result = await service.generateSketch({
+        prompt: "Simple blink",
+        apiKey: "test-key",
+      });
+
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(2);
+      expect(mockGenerateContentStream.mock.calls[0]![0].model).toBe("gemini-2.5-flash");
+      expect(mockGenerateContentStream.mock.calls[1]![0].model).toBe("gemini-2.5-flash-lite");
+      expect(result).toBe("void setup() {}\nvoid loop() {}");
+    });
+
+    it("aborts immediately when user stops generation via AbortSignal without trying fallback", async () => {
+      const controller = new AbortController();
+      mockGenerateContentStream.mockImplementationOnce(async () => {
+        async function* stalledStream() {
+          yield { text: "```cpp\nvoid setup() {" };
+          await new Promise<void>((resolve) => {
+            controller.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        }
+        return stalledStream();
+      });
+
+      const promise = service.generateSketch({
+        prompt: "Blink LED",
+        apiKey: "test-key",
+        signal: controller.signal,
+      });
+
+      await new Promise((r) => setTimeout(r, 15));
+      controller.abort();
+
+      await expect(promise).rejects.toSatisfy((err: unknown) => isGeminiAbortError(err));
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(1);
+    });
+
+    it("triggers first-token watchdog timeout after 20s and cleans up", async () => {
+      vi.useFakeTimers();
+      mockGenerateContentStream.mockImplementation(
+        ({ config }: { config: { abortSignal: AbortSignal } }) =>
+          new Promise((_, reject) => {
+            config.abortSignal.addEventListener(
+              "abort",
+              () => {
+                const err = new Error("Aborted by timeout");
+                err.name = "AbortError";
+                reject(err);
+              },
+              { once: true }
+            );
+          })
+      );
+
+      const promise = service.generateSketch({
+        prompt: "Blink LED",
+        apiKey: "test-key",
+      });
+
+      const assertion = expect(promise).rejects.toThrow(/timed out/i);
+      await vi.advanceTimersByTimeAsync(20_000 * 2 + 100);
+      await assertion;
     });
   });
 
@@ -141,18 +256,21 @@ describe("GeminiCodeService", () => {
         apiKey: "test-key",
       });
 
-      expect(mockGenerateContent).not.toHaveBeenCalled();
+      expect(mockGenerateContentStream).not.toHaveBeenCalled();
       expect(result.fixedCode).toBe(code);
       expect(result.explanation).toContain("No compilation errors");
     });
 
-    it("fixes errors and returns explanation using gemini-3.8-flash", async () => {
+    it("fixes errors and returns explanation using primary model stream", async () => {
       const badCode = "void setup() {\n  pinMode(13, OUTPUT)\n}\nvoid loop() {}";
       const fixedCode = "void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {}";
 
-      mockGenerateContent.mockResolvedValueOnce({
-        text: `EXPLANATION: Added missing semicolon to statement on line 2.\nCODE:\n\`\`\`cpp\n${fixedCode}\n\`\`\``,
-      });
+      mockGenerateContentStream.mockResolvedValueOnce(
+        chunksOf([
+          "EXPLANATION: Added missing semicolon to statement on line 2.\n",
+          `CODE:\n\`\`\`cpp\n${fixedCode}\n\`\`\``,
+        ])
+      );
 
       const diags: CompilationDiagnostic[] = [
         { line: 2, column: 22, message: "expected ';'", severity: "error", file: "sketch.ino" },
@@ -164,31 +282,15 @@ describe("GeminiCodeService", () => {
         apiKey: "test-key",
       });
 
-      expect(mockGenerateContent).toHaveBeenCalledTimes(1);
-      const fixCall = mockGenerateContent.mock.calls[0];
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(1);
+      const fixCall = mockGenerateContentStream.mock.calls[0];
       expect(fixCall).toBeDefined();
       const callArgs = fixCall![0] as { model: string; contents: string };
-      expect(callArgs.model).toBe("gemini-3.8-flash");
+      expect(callArgs.model).toBe("gemini-2.5-flash");
       expect(callArgs.contents).toContain("expected ';'");
       expect(callArgs.contents).toContain("Line 2, Column 22");
       expect(res.fixedCode).toBe(fixedCode);
       expect(res.explanation).toContain("Added missing semicolon");
-    });
-
-    it("configures maxOutputTokens: 2048 and candidate model for fast low-latency generation", async () => {
-      mockGenerateContent.mockResolvedValueOnce({
-        text: "```cpp\nvoid setup() {}\nvoid loop() {}\n```",
-      });
-
-      await service.generateSketch({
-        prompt: "Simple test",
-        apiKey: "test-key",
-      });
-
-      const firstCall = mockGenerateContent.mock.calls[0];
-      const callArgs = firstCall![0] as any;
-      expect(callArgs.config?.maxOutputTokens).toBe(2048);
-      expect(callArgs.model).toBe("gemini-3.8-flash");
     });
   });
 
@@ -197,22 +299,18 @@ describe("GeminiCodeService", () => {
       const googleJson = JSON.stringify({
         error: {
           code: 404,
-          message: "This model models/gemini-2.0-flash is no longer available.",
+          message: "Model not found.",
           status: "NOT_FOUND",
         },
       });
-
       const formatted = formatGeminiErrorMessage(googleJson);
-      expect(formatted).toBe("This model models/gemini-2.0-flash is no longer available.");
+      expect(formatted).toBe("Model not found.");
     });
 
-    it("identifies true API key errors correctly", () => {
-      expect(isGeminiApiKeyError("API key not valid")).toBe(true);
-      expect(isGeminiApiKeyError("401 Unauthorized")).toBe(true);
-      expect(isGeminiApiKeyError("403 Forbidden")).toBe(true);
-      expect(isGeminiApiKeyError("RESOURCE_EXHAUSTED")).toBe(true);
-      expect(isGeminiApiKeyError("404 Model not found")).toBe(false);
-      expect(isGeminiApiKeyError("Network connection reset")).toBe(false);
+    it("detects API key errors accurately", () => {
+      expect(isGeminiApiKeyError(new Error("API_KEY_INVALID"))).toBe(true);
+      expect(isGeminiApiKeyError(new Error("403 Forbidden"))).toBe(true);
+      expect(isGeminiApiKeyError(new Error("Network offline"))).toBe(false);
     });
   });
 });

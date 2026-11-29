@@ -41,6 +41,8 @@ export interface OrbitProject {
   id: string;
   name: string;
   boardConfig: BoardConfig;
+  nextBoardSeq?: number;
+  boardFirmware?: Record<string, string>;
   circuit: {
     components: CircuitComponent[];
     connections: CircuitConnection[];

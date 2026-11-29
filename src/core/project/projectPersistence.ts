@@ -10,6 +10,27 @@ import { stripEmojis } from "./savedProjectsStore";
 export const PROJECT_STORAGE_KEY = "orbit_active_project_v2";
 export const LEGACY_STORAGE_KEY = "orbit_project_state";
 
+export function computeNextBoardSeq(
+  components: { id: string; type: string }[],
+  existingSeq = 1
+): number {
+  let maxSeq = Math.max(1, existingSeq);
+  const boards = components.filter((c) => c.type === "astronics-alpha");
+  if (boards.length + 1 > maxSeq) {
+    maxSeq = boards.length + 1;
+  }
+  for (const board of boards) {
+    const match = /^(?:alpha|astronics-alpha|alpha-board|board)-(\d+)$/i.exec(board.id.trim());
+    if (match && match[1]) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed + 1 > maxSeq) {
+        maxSeq = parsed + 1;
+      }
+    }
+  }
+  return maxSeq;
+}
+
 export function createBlankProject(name = "ORBIT Alpha Project"): OrbitProject {
   const defaultSketchId = "sketch_main";
   return {
@@ -17,18 +38,10 @@ export function createBlankProject(name = "ORBIT Alpha Project"): OrbitProject {
     id: `project_${Date.now()}`,
     name,
     boardConfig: { ...DEFAULT_BOARD_CONFIG },
+    nextBoardSeq: 1,
+    boardFirmware: {},
     circuit: {
-      components: [
-        {
-          id: "board-1",
-          type: "astronics-alpha",
-          name: "Astronics Alpha",
-          x: 280,
-          y: 80,
-          rotation: 0,
-          properties: {},
-        },
-      ],
+      components: [],
       connections: [],
     },
     firmware: {
@@ -36,7 +49,7 @@ export function createBlankProject(name = "ORBIT Alpha Project"): OrbitProject {
         {
           id: defaultSketchId,
           name: "sketch.ino",
-          code: SKETCH_TEMPLATES[0]?.code ?? "// Astronics Alpha Firmware\nvoid setup() {}\nvoid loop() {}\n",
+          code: "void setup() {\n}\n\nvoid loop() {\n}\n",
           updatedAt: Date.now(),
         },
       ],
@@ -224,27 +237,48 @@ export function migrateProject(raw: any): OrbitProject {
 
   // Already at current version
   if (raw.schemaVersion === PROJECT_SCHEMA_VERSION && raw.circuit && raw.firmware) {
+    const comps = Array.isArray(raw.circuit.components) ? raw.circuit.components : [];
+    const conns = Array.isArray(raw.circuit.connections) ? raw.circuit.connections : [];
+    const sketches =
+      Array.isArray(raw.firmware.sketches) && raw.firmware.sketches.length > 0
+        ? raw.firmware.sketches
+        : [
+            {
+              id: "sketch_main",
+              name: "sketch.ino",
+              code: typeof raw.code === "string" ? raw.code : SKETCH_TEMPLATES[0]?.code || "",
+              updatedAt: Date.now(),
+            },
+          ];
+    const activeSketchId = raw.firmware.activeSketchId || "sketch_main";
+    const activeCode =
+      sketches.find((s: { id: string; code: string }) => s.id === activeSketchId)?.code ??
+      sketches[0]?.code ??
+      "";
+    const migratedBoardFirmware: Record<string, string> =
+      raw.boardFirmware && typeof raw.boardFirmware === "object"
+        ? { ...raw.boardFirmware }
+        : {};
+    for (const c of comps) {
+      if (c?.type === "astronics-alpha" && typeof c.id === "string" && migratedBoardFirmware[c.id] === undefined) {
+        migratedBoardFirmware[c.id] = activeCode;
+      }
+    }
+
     return {
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id: raw.id || `project_${Date.now()}`,
       name: raw.name || "ORBIT Alpha Project",
       boardConfig: raw.boardConfig || { ...DEFAULT_BOARD_CONFIG },
+      nextBoardSeq: computeNextBoardSeq(comps, typeof raw.nextBoardSeq === "number" ? raw.nextBoardSeq : 1),
+      boardFirmware: migratedBoardFirmware,
       circuit: {
-        components: Array.isArray(raw.circuit.components) ? raw.circuit.components : [],
-        connections: Array.isArray(raw.circuit.connections) ? raw.circuit.connections : [],
+        components: comps,
+        connections: conns,
       },
       firmware: {
-        sketches: Array.isArray(raw.firmware.sketches) && raw.firmware.sketches.length > 0
-          ? raw.firmware.sketches
-          : [
-              {
-                id: "sketch_main",
-                name: "sketch.ino",
-                code: typeof raw.code === "string" ? raw.code : SKETCH_TEMPLATES[0]?.code || "",
-                updatedAt: Date.now(),
-              },
-            ],
-        activeSketchId: raw.firmware.activeSketchId || "sketch_main",
+        sketches,
+        activeSketchId,
       },
       nodeFlow: raw.nodeFlow || {
         nodes: [],
@@ -271,6 +305,19 @@ export function migrateProject(raw: any): OrbitProject {
   if (typeof raw.code === "string" && blank.firmware.sketches[0]) {
     blank.firmware.sketches[0].code = raw.code;
   }
+  if (raw.boardFirmware && typeof raw.boardFirmware === "object") {
+    blank.boardFirmware = { ...raw.boardFirmware };
+  }
+  const fallbackCode = blank.firmware.sketches[0]?.code ?? "";
+  for (const c of blank.circuit.components) {
+    if (c.type === "astronics-alpha" && blank.boardFirmware && blank.boardFirmware[c.id] === undefined) {
+      blank.boardFirmware[c.id] = fallbackCode;
+    }
+  }
+  blank.nextBoardSeq = computeNextBoardSeq(
+    blank.circuit.components,
+    typeof raw.nextBoardSeq === "number" ? raw.nextBoardSeq : 1
+  );
   if (Array.isArray(raw.flowNodes)) {
     blank.nodeFlow.nodes = raw.flowNodes;
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SignalBus } from '../core/signals/signalBus';
+import { SignalBus, parseSerialPlotterLine } from '../core/signals/signalBus';
 import { SignalHistoryRingBuffer } from '../core/signals/signalHistory';
 
 describe('Signal Bus & Circular Ring Buffer', () => {
@@ -50,5 +50,26 @@ describe('Signal Bus & Circular Ring Buffer', () => {
     unsub();
     bus.publishSample('adc_a0', { timestampUs: 200, value: 4.8 });
     expect(sampleVal).toBe(3.3); // Did not receive after unsubscribe
+  });
+
+  it('parses single, multi-series, and label:value serial plotter streams while ignoring non-numeric logs', () => {
+    expect(parseSerialPlotterLine('512')).toEqual([{ label: 'Series 1', value: 512 }]);
+    expect(parseSerialPlotterLine('10, 20.5, -3')).toEqual([
+      { label: 'Series 1', value: 10 },
+      { label: 'Series 2', value: 20.5 },
+      { label: 'Series 3', value: -3 },
+    ]);
+    expect(parseSerialPlotterLine('Temp:24.5, Hum:50')).toEqual([
+      { label: 'Temp', value: 24.5 },
+      { label: 'Hum', value: 50 },
+    ]);
+    expect(parseSerialPlotterLine('[Boot] Astronics Alpha reset (ATmega328P @ 16MHz).')).toEqual([]);
+
+    const bus = new SignalBus(64);
+    expect(bus.publishSerialLine('[12:00:00] A0: 640')).toBe(true);
+    expect(bus.getSerialSeriesNames()).toEqual(['A0']);
+    expect(bus.getSerialPlotPoints()[0]?.values['A0']).toBe(640);
+    bus.reset();
+    expect(bus.getSerialPlotPoints()).toEqual([]);
   });
 });

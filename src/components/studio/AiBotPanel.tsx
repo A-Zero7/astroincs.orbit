@@ -4,6 +4,7 @@ import type {
   CircuitConnection,
 } from "../../core/types/circuit";
 import { useTheme } from "../../core/theme/ThemeContext";
+import { geminiCodeService, isGeminiAbortError, formatGeminiErrorMessage } from "../../core/ai/geminiCodeService";
 import "./AiAssistantPanel.css";
 
 interface AiBotPanelProps {
@@ -63,6 +64,17 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const hasAlphaBoard = allComponents.some((c) => c.type === "astronics-alpha");
 
@@ -196,15 +208,28 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
     return snippet;
   };
 
+  const handleStopThinking = () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setIsThinking(false);
+  };
+
   // Handle sending a message
   const handleSendMessage = (customText?: string) => {
     const textToSend = customText ?? inputPrompt;
     if (!textToSend.trim() || isThinking) return;
 
+    const trimmedPrompt = textToSend.trim();
     const userMsg: MessageItem = {
       id: `user-${Date.now()}`,
       sender: "user",
-      text: textToSend.trim(),
+      text: trimmedPrompt,
       timestamp: "Just now",
     };
 
@@ -212,9 +237,77 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
     setInputPrompt("");
     setIsThinking(true);
 
-    const query = textToSend.toLowerCase();
+    const apiKey = geminiCodeService.resolveApiKey();
+    const query = trimmedPrompt.toLowerCase();
 
-    setTimeout(() => {
+    if (apiKey && !query.includes("yes, please") && !query.includes("no, thanks")) {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const botId = `bot-${Date.now() + 1}`;
+      const circuitContext = allComponents.map((c) => `${c.name} (${c.type})`);
+      const wireContext = connections.map((w) => `Wire ${w.from.componentId}:${w.from.pinId} -> ${w.to.componentId}:${w.to.pinId}`);
+
+      setMessages((prev) => [
+        ...prev,
+        { id: botId, sender: "bot", text: "Streaming response...", timestamp: "Just now" },
+      ]);
+
+      void (async () => {
+        try {
+          const fullText = await geminiCodeService.streamChatReply({
+            prompt: trimmedPrompt,
+            circuitContext: [...circuitContext, ...wireContext],
+            code,
+            apiKey,
+            signal: controller.signal,
+            onChunk: (partial) => {
+              if (controller.signal.aborted) return;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === botId ? { ...m, text: partial } : m))
+              );
+            },
+          });
+          if (controller.signal.aborted) return;
+          const extractedSnippet = /```(?:cpp|arduino|c\+\+|c)?\s*([\s\S]*?)```/i.exec(fullText)?.[1]?.trim();
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === botId
+                ? {
+                    ...m,
+                    text: fullText,
+                    ...(extractedSnippet ? { codeSnippet: extractedSnippet } : {}),
+                  }
+                : m
+            )
+          );
+        } catch (err) {
+          if (isGeminiAbortError(err) || controller.signal.aborted) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === botId
+                  ? { ...m, text: m.text === "Streaming response..." ? "Generation stopped." : `${m.text}\n\n[Stopped]` }
+                  : m
+              )
+            );
+          } else {
+            const msg = formatGeminiErrorMessage(err);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === botId ? { ...m, text: `Gemini Error: ${msg}` } : m))
+            );
+          }
+        } finally {
+          if (abortRef.current === controller) {
+            abortRef.current = null;
+          }
+          setIsThinking(false);
+        }
+      })();
+      return;
+    }
+
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
       let botResponse: MessageItem;
 
       if (query.includes("yes") || query.includes("suggest") || query.includes("blink")) {
@@ -261,7 +354,7 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
 
       setMessages((prev) => [...prev, botResponse]);
       setIsThinking(false);
-    }, 450);
+    }, 300);
   };
 
   const handleActionClick = (choice: "yes" | "no") => {
@@ -384,7 +477,7 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
                   transform: "translateY(-50%)",
                   width: "7px",
                   height: "7px",
-                  borderRadius: "50%",
+                  borderRadius: "2px",
                   backgroundColor: isDark ? "#444444" : "#432616",
                   border: `1.5px solid ${isDark ? "#2a2a2a" : "#f3ece1"}`,
                 }}
@@ -733,9 +826,15 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
               }
             }}
           />
-          <button className="send-btn" onClick={() => handleSendMessage()}>
-            send
-          </button>
+          {isThinking ? (
+            <button type="button" className="send-btn" onClick={handleStopThinking}>
+              stop
+            </button>
+          ) : (
+            <button type="button" className="send-btn" onClick={() => handleSendMessage()}>
+              send
+            </button>
+          )}
         </div>
       </div>
     </aside>

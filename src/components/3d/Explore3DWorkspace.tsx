@@ -6,15 +6,15 @@ import type { CircuitSimulationState } from "../../core/simulation/circuitSimula
 import { getResistorBands } from "../circuit/ComponentVisuals";
 import { astronicsAlpha } from "../../core/components/alpha";
 import { renderComponentSymbol } from "../common/ComponentSymbols";
-import { useTheme } from "../../core/theme/ThemeContext";
+import { useOptionalTheme } from "../../core/theme/ThemeContext";
+import { createPhysicsJumperWire, disposeWireGroup, type WirePhysicsAABB } from "./wirePhysics";
+import { createInstancedBreadboardMesh } from "./componentModels/breadboardModel";
+import { createLcd16x2Model, createOledDisplayModel, updateDynamicDisplayMesh } from "./componentModels/displayModels";
 import "./Explore3DWorkspace.css";
 
 const useThemeSafe = () => {
-  try {
-    return useTheme();
-  } catch {
-    return { isDark: false };
-  }
+  const theme = useOptionalTheme();
+  return theme ?? { isDark: false };
 };
 
 export interface Explore3DWorkspaceProps {
@@ -30,6 +30,8 @@ export interface Explore3DWorkspaceProps {
   isSimulating?: boolean;
   mcuPinStates?: Record<string, boolean>;
   mcuPwmValues?: Record<string, number>;
+  boardPinStates?: Record<string, Record<string, boolean>>;
+  boardPwmValues?: Record<string, Record<string, number>>;
   mcuLcdText?: { row1: string; row2: string } | null;
   isAutoRotate?: boolean;
   onToggleAutoRotate?: () => void;
@@ -466,7 +468,6 @@ export function createAlphaBoardMesh(options?: {
    DEEP THREE.JS RESOURCE DISPOSAL HELPER (PREVENTS GPU VRAM LEAKS)
 ========================================================================= */
 
-let cachedBreadboardTexture: THREE.CanvasTexture | null = null;
 let cachedBoardLogoTexture: THREE.Texture | null = null;
 
 function getAstronicsBoardLogoTexture(): THREE.Texture {
@@ -488,13 +489,13 @@ function disposeHierarchy(obj: THREE.Object3D): void {
       if (mesh.material) {
         if (Array.isArray(mesh.material)) {
           mesh.material.forEach((mat) => {
-            if ((mat as any).map && (mat as any).map !== cachedBreadboardTexture && (mat as any).map !== cachedBoardLogoTexture) {
+            if ((mat as any).map && (mat as any).map !== cachedBoardLogoTexture) {
               (mat as any).map.dispose();
             }
             mat.dispose();
           });
         } else {
-          if ((mesh.material as any).map && (mesh.material as any).map !== cachedBreadboardTexture && (mesh.material as any).map !== cachedBoardLogoTexture) {
+          if ((mesh.material as any).map && (mesh.material as any).map !== cachedBoardLogoTexture) {
             (mesh.material as any).map.dispose();
           }
           mesh.material.dispose();
@@ -556,204 +557,9 @@ function createComponentLabelSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-function getBreadboardTexture(): THREE.CanvasTexture {
-  if (cachedBreadboardTexture) return cachedBreadboardTexture;
-
-  const canvas = document.createElement("canvas");
-  canvas.width = 2048;
-  canvas.height = 1024;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    // Off-white surface
-    ctx.fillStyle = "#fafafa";
-    ctx.fillRect(0, 0, 2048, 1024);
-
-    // Subtle edge borders
-    ctx.strokeStyle = "#e4e4e7";
-    ctx.lineWidth = 4;
-    ctx.strokeRect(16, 16, 2016, 992);
-
-    // Center divider trench shadow
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillRect(40, 488, 1968, 48);
-    ctx.fillStyle = "#cbd5e1";
-    ctx.fillRect(40, 504, 1968, 16);
-
-    // Power Bus Rail Stripes
-    ctx.strokeStyle = "#2563eb";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(110, 50);
-    ctx.lineTo(1940, 50);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(110, 150);
-    ctx.lineTo(1940, 150);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#2563eb";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(110, 874);
-    ctx.lineTo(1940, 874);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(110, 974);
-    ctx.lineTo(1940, 974);
-    ctx.stroke();
-
-    // +/- Polarities at both ends
-    ctx.font = "bold 34px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    ctx.fillStyle = "#2563eb";
-    ctx.fillText("-", 70, 50);
-    ctx.fillText("-", 1978, 50);
-    ctx.fillText("-", 70, 874);
-    ctx.fillText("-", 1978, 874);
-
-    ctx.fillStyle = "#dc2626";
-    ctx.fillText("+", 70, 150);
-    ctx.fillText("+", 1978, 150);
-    ctx.fillText("+", 70, 974);
-    ctx.fillText("+", 1978, 974);
-
-    // Row letters
-    const topRowLetters = ["j", "i", "h", "g", "f"];
-    const topRowYs = [256, 308, 360, 412, 464];
-
-    const botRowLetters = ["e", "d", "c", "b", "a"];
-    const botRowYs = [560, 612, 664, 716, 768];
-
-    ctx.font = "bold 22px monospace";
-    ctx.fillStyle = "#64748b";
-
-    topRowLetters.forEach((letter, idx) => {
-      const y = topRowYs[idx]!;
-      ctx.fillText(letter, 85, y);
-      ctx.fillText(letter, 1963, y);
-    });
-
-    botRowLetters.forEach((letter, idx) => {
-      const y = botRowYs[idx]!;
-      ctx.fillText(letter, 85, y);
-      ctx.fillText(letter, 1963, y);
-    });
-
-    // 30 Columns of Tie-Point Sockets
-    const colStartX = 180;
-    const colSpacing = 58;
-
-    // Column numbers (1, 5, 10, 15, 20, 25, 30)
-    ctx.font = "bold 18px monospace";
-    for (let c = 1; c <= 30; c++) {
-      const cx = colStartX + (c - 1) * colSpacing;
-      if (c === 1 || c % 5 === 0) {
-        ctx.fillText(c.toString(), cx, 215);
-        ctx.fillText(c.toString(), cx, 810);
-      }
-    }
-
-    // Draw all tie-point socket holes with metallic leaf contact highlights
-    const drawTieSocket = (x: number, y: number) => {
-      ctx.fillStyle = "#e2e8f0";
-      ctx.fillRect(x - 12, y - 12, 24, 24);
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x - 12, y - 12, 24, 24);
-
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(x - 8, y - 8, 16, 16);
-
-      ctx.fillStyle = "#94a3b8";
-      ctx.fillRect(x - 5, y - 7, 3, 14);
-      ctx.fillRect(x + 2, y - 7, 3, 14);
-    };
-
-    for (let c = 1; c <= 30; c++) {
-      const cx = colStartX + (c - 1) * colSpacing;
-
-      // Power rail sockets
-      drawTieSocket(cx, 50);
-      drawTieSocket(cx, 150);
-      drawTieSocket(cx, 874);
-      drawTieSocket(cx, 974);
-
-      // Top terminal rows (j..f)
-      topRowYs.forEach((ry) => drawTieSocket(cx, ry));
-
-      // Bottom terminal rows (e..a)
-      botRowYs.forEach((ry) => drawTieSocket(cx, ry));
-    }
-  }
-
-  cachedBreadboardTexture = new THREE.CanvasTexture(canvas);
-  cachedBreadboardTexture.anisotropy = 8;
-  return cachedBreadboardTexture;
-}
-
-// 1. Breadboard (High-Resolution 400 Tie-Point Solderless Breadboard)
+// 1. Breadboard (High-Resolution 400 Tie-Point Solderless Breadboard with InstancedMesh sockets)
 function createBreadboard3DMesh(): THREE.Group {
-  const group = new THREE.Group();
-  group.name = "Breadboard 400 Tie-Point";
-
-  const width = 22;
-  const height = 1.6;
-  const depth = 14;
-
-  // Off-white clean ABS plastic chassis
-  const bbGeo = new THREE.BoxGeometry(width, height, depth);
-  const bbMat = new THREE.MeshStandardMaterial({
-    color: 0xf5f5f7,
-    roughness: 0.35,
-    metalness: 0.03,
-  });
-  const bbMesh = new THREE.Mesh(bbGeo, bbMat);
-  bbMesh.position.y = height / 2;
-  bbMesh.receiveShadow = true;
-  bbMesh.castShadow = true;
-  group.add(bbMesh);
-
-  // Center divider trench (recessed slot)
-  const trenchGeo = new THREE.BoxGeometry(21.2, 0.15, 0.75);
-  const trenchMat = new THREE.MeshStandardMaterial({
-    color: 0xd4d4d8,
-    roughness: 0.6,
-  });
-  const trench = new THREE.Mesh(trenchGeo, trenchMat);
-  trench.position.set(0, height + 0.01, 0);
-  group.add(trench);
-
-  // Side Interlocking Tabs (dovetail connectors on outer edges)
-  const tabGeo = new THREE.BoxGeometry(0.5, 0.8, 1.8);
-  const tabMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.4 });
-  [-depth / 4, depth / 4].forEach((tz) => {
-    const tabRight = new THREE.Mesh(tabGeo, tabMat);
-    tabRight.position.set(width / 2 + 0.25, height / 2, tz);
-    group.add(tabRight);
-  });
-
-  const texture = getBreadboardTexture();
-  const topFaceGeo = new THREE.PlaneGeometry(width - 0.2, depth - 0.2);
-  topFaceGeo.rotateX(-Math.PI / 2);
-  const topFaceMat = new THREE.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.45,
-    metalness: 0.04,
-  });
-  const topFaceMesh = new THREE.Mesh(topFaceGeo, topFaceMat);
-  topFaceMesh.position.set(0, height + 0.015, 0);
-  group.add(topFaceMesh);
-
-  return group;
+  return createInstancedBreadboardMesh();
 }
 
 // 2. LED (5mm Translucent Bulb with Anvil/Post Leadframe & Luminous Bloom Aura)
@@ -1675,52 +1481,9 @@ function createPotentiometer3DMesh(wiperAngle = 0) {
   return group;
 }
 
-// 10. LCD 16x2 Display with Dynamic Text & Glowing Backlight
+// 10. LCD 16x2 Display with Live CanvasTexture Screen
 function createLcd16x23DMesh(row1 = "Astronics Alpha", row2 = "Online @ 16MHz") {
-  const group = new THREE.Group();
-  group.name = "LCD 16x2 Display";
-
-  // Green/Blue PCB
-  const pcb = new THREE.Mesh(
-    new THREE.BoxGeometry(11.2, 0.4, 4.8),
-    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 })
-  );
-  pcb.position.y = 0.6;
-  group.add(pcb);
-
-  // Black display bezel frame
-  const bezel = new THREE.Mesh(
-    new THREE.BoxGeometry(9.6, 0.6, 3.6),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3 })
-  );
-  bezel.position.y = 0.9;
-  group.add(bezel);
-
-  // Screen canvas texture
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = "#0284c7"; // Blue/cyan backlight
-    ctx.fillRect(0, 0, 512, 128);
-
-    ctx.font = "bold 34px monospace";
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(row1.slice(0, 16), 24, 52);
-    ctx.fillText(row2.slice(0, 16), 24, 102);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.8, 2.6),
-    new THREE.MeshBasicMaterial({ map: texture })
-  );
-  screen.rotateX(-Math.PI / 2);
-  screen.position.set(0, 1.22, 0);
-  group.add(screen);
-
-  return group;
+  return createLcd16x2Model(row1, row2);
 }
 
 // 11. Piezo Buzzer (with Acoustic Shockwave Animation)
@@ -1937,8 +1700,8 @@ function createDiode3DMesh(): THREE.Group {
   return group;
 }
 
-// 16. Slide Switch (SPDT)
-function createSlideSwitch3DMesh(): THREE.Group {
+// 16. Slide Switch (SPDT with dynamic left/right actuator position)
+function createSlideSwitch3DMesh(state: "left" | "right" = "left"): THREE.Group {
   const group = new THREE.Group();
   group.name = "Slide Switch";
 
@@ -1954,7 +1717,7 @@ function createSlideSwitch3DMesh(): THREE.Group {
   const knobGeo = new THREE.BoxGeometry(0.5, 0.8, 0.6);
   const knobMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 });
   const knob = new THREE.Mesh(knobGeo, knobMat);
-  knob.position.set(-0.4, 1.4, 0);
+  knob.position.set(state === "right" ? 0.45 : -0.45, 1.4, 0);
   group.add(knob);
 
   // 3 solder lug pins extending downward
@@ -2001,52 +1764,13 @@ function createTransistorNpn3DMesh(): THREE.Group {
   return group;
 }
 
-// 18. 0.96" I2C OLED Display (SSD1306)
-function createOled3DMesh(isActive = false): THREE.Group {
-  const group = new THREE.Group();
-  group.name = "OLED 0.96 Display";
-
-  // Deep blue PCB board substrate
-  const pcbGeo = new THREE.BoxGeometry(4.2, 0.25, 4.4);
-  const pcbMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35 });
-  const pcb = new THREE.Mesh(pcbGeo, pcbMat);
-  pcb.position.y = 0.6;
-  pcb.castShadow = true;
-  group.add(pcb);
-
-  // 4-pin male gold/silver header (VCC, GND, SCL, SDA)
-  const pinMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85 });
-  [-0.75, -0.25, 0.25, 0.75].forEach((px) => {
-    const pin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.6, 0.12), pinMat);
-    pin.position.set(px, 0.9, -1.8);
-    pin.name = "pin-header";
-    group.add(pin);
-  });
-
-  // Raised glossy black display glass module
-  const glassGeo = new THREE.BoxGeometry(3.6, 0.14, 2.6);
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x020617,
-    roughness: 0.08,
-    metalness: 0.3,
-  });
-  const glass = new THREE.Mesh(glassGeo, glassMat);
-  glass.position.set(0, 0.75, 0.4);
-  group.add(glass);
-
-  // Active cyan glowing display frame & text representation (visible only when powered & simulating)
-  const screenFaceGeo = new THREE.PlaneGeometry(3.2, 2.2);
-  screenFaceGeo.rotateX(-Math.PI / 2);
-  const screenFaceMat = new THREE.MeshBasicMaterial({
-    color: isActive ? 0x0284c7 : 0x000000,
-    visible: isActive,
-  });
-  const screenFace = new THREE.Mesh(screenFaceGeo, screenFaceMat);
-  screenFace.position.set(0, 0.83, 0.4);
-  screenFace.name = "oled-screen-face";
-  group.add(screenFace);
-
-  return group;
+// 18. 0.96" I2C OLED Display (SSD1306 with Live CanvasTexture)
+function createOled3DMesh(
+  isActive = false,
+  row1 = "ORBIT OLED",
+  row2 = "128x64 I2C"
+): THREE.Group {
+  return createOledDisplayModel(isActive, row1, row2);
 }
 
 // 19. PIR Motion Sensor (HC-SR501)
@@ -2524,6 +2248,21 @@ function getComponentPin3DPosition(
       break;
     }
 
+    case "lcd-16x2": {
+      const lcdOrder = [
+        "gnd", "vcc", "vo", "rs", "rw", "en",
+        "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
+        "led_anode", "led_cathode",
+      ];
+      const p = pinId.toLowerCase();
+      const idx = lcdOrder.indexOf(p);
+      const col = idx >= 0 ? idx : p.includes("anode") ? 14 : p.includes("cath") ? 15 : 1;
+      localX = -4.2 + col * 0.48;
+      localY = 0.82;
+      localZ = -2.05;
+      break;
+    }
+
     case "pir-sensor": {
       localY = 0.75;
       localZ = 1.6;
@@ -2575,95 +2314,20 @@ function create3DJumperWire(
   start: THREE.Vector3,
   end: THREE.Vector3,
   colorHex = 0xef4444,
-  wireIndex = 0
+  wireIndex = 0,
+  obstacles: WirePhysicsAABB[] = [],
+  excludeIds: string[] = [],
+  lightweight = false
 ): THREE.Group {
-  const group = new THREE.Group();
-
-  const bootMat = new THREE.MeshStandardMaterial({
-    color: 0x18181b, // Matte dark black DuPont plastic housing
-    roughness: 0.55,
-    metalness: 0.08,
+  return createPhysicsJumperWire({
+    start,
+    end,
+    colorHex,
+    wireIndex,
+    obstacles,
+    excludeIds,
+    lightweight,
   });
-
-  const pinMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    metalness: 0.95,
-    roughness: 0.18,
-  });
-
-  // DuPont Connector Housing Builder
-  const createDuPontBoot = (pos: THREE.Vector3) => {
-    const bootGroup = new THREE.Group();
-    bootGroup.position.set(pos.x, pos.y, pos.z);
-
-    // Main rectangular black housing (approx 2.54mm pitch: 0.42 x 1.35 x 0.42 units)
-    const housing = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 1.35, 0.42),
-      bootMat
-    );
-    housing.position.y = 0.675;
-    housing.castShadow = true;
-    bootGroup.add(housing);
-
-    // Inner pin contact (silver terminal inside socket bottom)
-    const pin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.06, 0.4, 8),
-      pinMetalMat
-    );
-    pin.position.y = 0.2;
-    bootGroup.add(pin);
-
-    // Crimp latch window recess on side
-    const latchWindow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.44, 0.35, 0.18),
-      new THREE.MeshBasicMaterial({ color: 0x0a0a0c })
-    );
-    latchWindow.position.set(0, 0.75, 0);
-    bootGroup.add(latchWindow);
-
-    return bootGroup;
-  };
-
-  // Add start & end DuPont boots
-  group.add(createDuPontBoot(start));
-  group.add(createDuPontBoot(end));
-
-  // Flexible insulated wire cable (emerges vertically from top of DuPont boot)
-  const p0 = start.clone().add(new THREE.Vector3(0, 1.35, 0));
-  const p1 = p0.clone().add(new THREE.Vector3(0, 0.75, 0));
-
-  const endTop = end.clone().add(new THREE.Vector3(0, 1.35, 0));
-  const p3 = endTop.clone().add(new THREE.Vector3(0, 0.75, 0));
-  const p4 = endTop.clone();
-
-  const dist = p0.distanceTo(endTop);
-  // Realistic catenary parabolic arch: higher for longer spans, minimum 3.2
-  const archHeight = Math.max(3.2, Math.min(8.5, dist * 0.42));
-
-  const mid = new THREE.Vector3().addVectors(p0, endTop).multiplyScalar(0.5);
-  mid.y += archHeight;
-
-  // Stagger parallel wires gracefully so they don't clip through each other
-  const dir = new THREE.Vector3().subVectors(endTop, p0).normalize();
-  const perp = new THREE.Vector3(-dir.z, 0, dir.x);
-  if (perp.lengthSq() > 0.001) {
-    perp.normalize().multiplyScalar(((wireIndex % 5) - 2) * 0.35);
-    mid.add(perp);
-  }
-
-  const curve = new THREE.CatmullRomCurve3([p0, p1, mid, p3, p4], false, "centripetal");
-  const tubeGeo = new THREE.TubeGeometry(curve, 52, 0.125, 10, false);
-  const tubeMat = new THREE.MeshStandardMaterial({
-    color: colorHex,
-    roughness: 0.3,
-    metalness: 0.08,
-  });
-
-  const wireMesh = new THREE.Mesh(tubeGeo, tubeMat);
-  wireMesh.castShadow = true;
-  group.add(wireMesh);
-
-  return group;
 }
 
 /* =========================================================================
@@ -2683,6 +2347,8 @@ export function Explore3DWorkspace({
   isSimulating = true,
   mcuPinStates = {},
   mcuPwmValues: _mcuPwmValues = {},
+  boardPinStates = {},
+  boardPwmValues: _boardPwmValues = {},
   mcuLcdText,
   isAutoRotate: isAutoRotateProp,
   onToggleAutoRotate: onToggleAutoRotateProp,
@@ -2846,6 +2512,7 @@ export function Explore3DWorkspace({
     baseSpriteScale: number;
     colorHex: number;
     compId?: string;
+    boardId?: string;
   }
 
   interface AnimatedUltrasonicItem {
@@ -3104,7 +2771,10 @@ export function Explore3DWorkspace({
     const isPin13High = Boolean(mcuPinStates["13"] ?? mcuPinStates["D13"]);
 
     // Helper to register onboard board LEDs for glow and illumination
-    const registerBoardLeds = (boardMesh: THREE.Group) => {
+    const registerBoardLeds = (boardMesh: THREE.Group, boardId?: string) => {
+      const boardPins = (boardId && boardPinStates[boardId]) || mcuPinStates;
+      const boardPin13High = Boolean(boardPins["13"] ?? boardPins["D13"]);
+
       // LED 1: User / Pin 13 Status LED (Amber)
       const led1Light = (boardMesh.getObjectByName("alpha-led1-light") || boardMesh.getObjectByName("alpha-d13-light")) as THREE.PointLight;
       const led1Sprite = (boardMesh.getObjectByName("alpha-led1-sprite") || boardMesh.getObjectByName("alpha-d13-sprite")) as THREE.Sprite;
@@ -3114,9 +2784,10 @@ export function Explore3DWorkspace({
           light: led1Light,
           glowSprite: led1Sprite,
           ledMat: led1Mesh?.material as THREE.MeshPhysicalMaterial,
-          isActive: isPin13High,
+          isActive: boardPin13High,
           baseSpriteScale: 1.6,
           colorHex: 0xf59e0b,
+          ...(boardId ? { boardId } : {}),
         });
       }
 
@@ -3198,13 +2869,16 @@ export function Explore3DWorkspace({
       let meshGroup: THREE.Group;
 
       switch (comp.type) {
-        case "astronics-alpha":
+        case "astronics-alpha": {
+          const boardPins = boardPinStates[comp.id] ?? mcuPinStates;
+          const boardPin13High = Boolean(boardPins["13"] ?? boardPins["D13"]);
           meshGroup = createAlphaBoardMesh({
             isSimulating,
-            isPin13High,
+            isPin13High: boardPin13High,
           });
-          registerBoardLeds(meshGroup);
+          registerBoardLeds(meshGroup, comp.id);
           break;
+        }
 
         case "breadboard":
           meshGroup = createBreadboard3DMesh();
@@ -3347,8 +3021,13 @@ export function Explore3DWorkspace({
           break;
 
         case "potentiometer": {
-          const pos = Number(comp.properties["position"]) || 0;
-          meshGroup = createPotentiometer3DMesh(pos);
+          const rawPos = typeof comp.properties["position"] === "number"
+            ? comp.properties["position"]
+            : typeof comp.properties["value"] === "number"
+              ? (comp.properties["value"] / 1023) * 100
+              : 50;
+          const angleDeg = -135 + (Math.max(0, Math.min(100, rawPos)) / 100) * 270;
+          meshGroup = createPotentiometer3DMesh(angleDeg);
           break;
         }
 
@@ -3381,9 +3060,11 @@ export function Explore3DWorkspace({
           meshGroup = createDiode3DMesh();
           break;
 
-        case "slide-switch":
-          meshGroup = createSlideSwitch3DMesh();
+        case "slide-switch": {
+          const swState = comp.properties["state"] === "right" ? "right" : "left";
+          meshGroup = createSlideSwitch3DMesh(swState);
           break;
+        }
 
         case "transistor-npn":
           meshGroup = createTransistorNpn3DMesh();
@@ -3391,7 +3072,15 @@ export function Explore3DWorkspace({
 
         case "oled": {
           const isOledActive = Boolean(simulationState?.activeLcds?.has(comp.id));
-          meshGroup = createOled3DMesh(isOledActive);
+          const row1 =
+            mcuLcdText?.row1 ||
+            simulationState?.lcdOutputs?.[comp.id]?.row1 ||
+            String(comp.properties["textRow1"] || "ORBIT OLED");
+          const row2 =
+            mcuLcdText?.row2 ||
+            simulationState?.lcdOutputs?.[comp.id]?.row2 ||
+            String(comp.properties["textRow2"] || "128x64 I2C");
+          meshGroup = createOled3DMesh(isOledActive, row1, row2);
           break;
         }
 
@@ -3423,44 +3112,95 @@ export function Explore3DWorkspace({
       dynamicGroup.add(meshGroup);
     });
 
-    // Render Realistic 3D DuPont Jumper Wires connecting exact pins
-    connections.forEach((conn, wireIdx) => {
-      const fromComp = components.find((c) => c.id === conn.from.componentId);
-      const toComp = components.find((c) => c.id === conn.to.componentId);
-      const fromCompPos = componentPositionMap[conn.from.componentId];
-      const toCompPos = componentPositionMap[conn.to.componentId];
-
-      if (fromComp && toComp && fromCompPos && toCompPos) {
-        const fromRot = -((fromComp.rotation || 0) * Math.PI) / 180;
-        const toRot = -((toComp.rotation || 0) * Math.PI) / 180;
-
-        const startPin3D = getComponentPin3DPosition(
-          fromComp,
-          conn.from.pinId,
-          fromCompPos,
-          fromRot
-        );
-        const endPin3D = getComponentPin3DPosition(
-          toComp,
-          conn.to.pinId,
-          toCompPos,
-          toRot
-        );
-
-        const colorHex = conn.color
-          ? parseInt(conn.color.replace("#", "0x"), 16)
-          : 0xef4444;
-
-        const jumperGroup = create3DJumperWire(
-          startPin3D,
-          endPin3D,
-          colorHex,
-          wireIdx
-        );
-        jumperGroup.name = `wire-${conn.id}`;
-        dynamicGroup.add(jumperGroup);
+    // Build 3D obstacle bounding boxes for placed components to prevent wire clipping
+    const obstacleAABBs: WirePhysicsAABB[] = [];
+    dynamicGroup.children.forEach((child) => {
+      if (!child.name || child.name.startsWith("wire-")) return;
+      const box = new THREE.Box3().setFromObject(child);
+      if (!box.isEmpty()) {
+        obstacleAABBs.push({
+          minX: box.min.x,
+          maxX: box.max.x,
+          minY: box.min.y,
+          maxY: box.max.y,
+          minZ: box.min.z,
+          maxZ: box.max.z,
+          ownerId: child.name,
+        });
       }
     });
+
+    const wireContainer = new THREE.Group();
+    wireContainer.name = "physics-wires-container";
+    dynamicGroup.add(wireContainer);
+
+    const buildPhysicsWires = (lightweight: boolean) => {
+      while (wireContainer.children.length > 0) {
+        const oldWire = wireContainer.children[0];
+        if (oldWire) {
+          disposeWireGroup(oldWire);
+          wireContainer.remove(oldWire);
+        }
+      }
+
+      connections.forEach((conn, wireIdx) => {
+        const fromComp = components.find((c) => c.id === conn.from.componentId);
+        const toComp = components.find((c) => c.id === conn.to.componentId);
+        const fromCompPos = componentPositionMap[conn.from.componentId];
+        const toCompPos = componentPositionMap[conn.to.componentId];
+
+        if (fromComp && toComp && fromCompPos && toCompPos) {
+          const fromRot = -((fromComp.rotation || 0) * Math.PI) / 180;
+          const toRot = -((toComp.rotation || 0) * Math.PI) / 180;
+
+          const startPin3D = getComponentPin3DPosition(
+            fromComp,
+            conn.from.pinId,
+            fromCompPos,
+            fromRot
+          );
+          const endPin3D = getComponentPin3DPosition(
+            toComp,
+            conn.to.pinId,
+            toCompPos,
+            toRot
+          );
+
+          const colorHex = conn.color
+            ? parseInt(conn.color.replace("#", "0x"), 16)
+            : 0xef4444;
+
+          const jumperGroup = create3DJumperWire(
+            startPin3D,
+            endPin3D,
+            colorHex,
+            wireIdx,
+            obstacleAABBs,
+            [fromComp.id, toComp.id],
+            lightweight
+          );
+          jumperGroup.name = `wire-${conn.id}`;
+          wireContainer.add(jumperGroup);
+        }
+      });
+    };
+
+    // Immediate lightweight pass + 100ms debounced Verlet physics settle pass
+    buildPhysicsWires(true);
+    const rebakeTimer = window.setTimeout(() => {
+      buildPhysicsWires(false);
+    }, 100);
+
+    return () => {
+      window.clearTimeout(rebakeTimer);
+      while (wireContainer.children.length > 0) {
+        const oldWire = wireContainer.children[0];
+        if (oldWire) {
+          disposeWireGroup(oldWire);
+          wireContainer.remove(oldWire);
+        }
+      }
+    };
   }, [
     components,
     connections,
@@ -3484,6 +3224,9 @@ export function Explore3DWorkspace({
           led.ledMat.emissiveIntensity = 0;
           led.ledMat.roughness = 0.95;
         }
+      } else if (led.boardId) {
+        const boardPins = boardPinStates[led.boardId] ?? mcuPinStates;
+        led.isActive = Boolean(boardPins["13"] ?? boardPins["D13"]);
       } else if (led.light.name.includes("d13") || (led.compId && led.compId.includes("13"))) {
         led.isActive = isPin13High;
       } else if (led.compId) {
@@ -3509,16 +3252,35 @@ export function Explore3DWorkspace({
     const dynamicGroup = dynamicGroupRef.current;
     if (dynamicGroup) {
       dynamicGroup.traverse((child) => {
-        if (child.name === "oled-screen-face") {
+        if (child.name === "oled-screen-face" && (child as THREE.Mesh).isMesh) {
           const parentCompId = child.parent?.name;
           const isOledActive = Boolean(
             parentCompId && simulationState?.activeLcds?.has(parentCompId)
           );
-          child.visible = isOledActive;
+          const row1 =
+            mcuLcdText?.row1 ||
+            (parentCompId ? simulationState?.lcdOutputs?.[parentCompId]?.row1 : undefined) ||
+            "ORBIT OLED";
+          const row2 =
+            mcuLcdText?.row2 ||
+            (parentCompId ? simulationState?.lcdOutputs?.[parentCompId]?.row2 : undefined) ||
+            "128x64 I2C";
+          updateDynamicDisplayMesh(child as THREE.Mesh, "oled", row1, row2, isOledActive);
+        } else if (child.name === "lcd-screen-face" && (child as THREE.Mesh).isMesh) {
+          const parentCompId = child.parent?.name;
+          const row1 =
+            mcuLcdText?.row1 ||
+            (parentCompId ? simulationState?.lcdOutputs?.[parentCompId]?.row1 : undefined) ||
+            "Astronics Alpha";
+          const row2 =
+            mcuLcdText?.row2 ||
+            (parentCompId ? simulationState?.lcdOutputs?.[parentCompId]?.row2 : undefined) ||
+            "Digital Twin";
+          updateDynamicDisplayMesh(child as THREE.Mesh, "lcd", row1, row2, true);
         }
       });
     }
-  }, [mcuPinStates, simulationState, isSimulating]);
+  }, [mcuPinStates, boardPinStates, simulationState, isSimulating, mcuLcdText]);
 
   // Real-time toggle of component labels and pin headers without tearing down 3D scene
   useEffect(() => {
@@ -3958,7 +3720,7 @@ export function Explore3DWorkspace({
           aria-label="Drag sideways to resize circuit objects panel"
         >
           <div
-            className={`w-0.5 h-7 rounded-full transition-all ${isDark
+            className={`w-0.5 h-7 rounded-sm transition-all ${isDark
               ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12"
               : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"
               }`}

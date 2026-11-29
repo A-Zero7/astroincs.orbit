@@ -4,7 +4,12 @@
  * Detects USB Vendor/Product IDs to identify manufacturer and board model, defaulting to Astronics Alpha if unknown.
  */
 
-import { compilerService } from "../firmware/compilerService";
+import { compileSketchToHex } from "./avrCompileClient";
+import { parseIntelHex } from "./intelHex";
+import { SerialByteBuffer } from "./serialByteBuffer";
+import { Stk500v1Programmer } from "./stk500v1";
+
+export type FlashProtocol = "stk500v1" | "stk500v2" | "avr109" | "esptool" | "uf2" | "bossac";
 
 export interface DetectedBoardInfo {
   company: string;
@@ -14,7 +19,7 @@ export interface DetectedBoardInfo {
   productId?: number | undefined;
   portLabel: string;
   baudRate: number;
-  protocol: "stk500v1" | "stk500v2" | "avr109" | "esptool" | "uf2";
+  protocol: FlashProtocol;
 }
 
 export interface HardwareFlashStatus {
@@ -28,7 +33,7 @@ interface KnownDeviceEntry {
   company: string;
   model: string;
   mcu: string;
-  protocol: "stk500v1" | "stk500v2" | "avr109" | "esptool" | "uf2";
+  protocol: FlashProtocol;
   baudRate: number;
 }
 
@@ -41,7 +46,7 @@ const KNOWN_BOARDS_MAP: Record<string, KnownDeviceEntry> = {
   "2341:0041": { company: "Arduino", model: "Arduino Nano", mcu: "ATmega328P", protocol: "stk500v1", baudRate: 115200 },
   "2341:8036": { company: "Arduino", model: "Arduino Leonardo", mcu: "ATmega32U4", protocol: "avr109", baudRate: 57600 },
   "2341:0058": { company: "Arduino", model: "Arduino Nano Every", mcu: "ATmega4809", protocol: "stk500v1", baudRate: 115200 },
-  "2341:005e": { company: "Arduino", model: "Arduino Nano 33 BLE", mcu: "nRF52840", protocol: "bossac" as any, baudRate: 115200 },
+  "2341:005e": { company: "Arduino", model: "Arduino Nano 33 BLE", mcu: "nRF52840", protocol: "bossac", baudRate: 115200 },
 
   // Raspberry Pi Foundation (VID: 0x2e8a)
   "2e8a:0003": { company: "Raspberry Pi", model: "Raspberry Pi Pico (RP2040)", mcu: "RP2040", protocol: "uf2", baudRate: 115200 },
@@ -148,33 +153,76 @@ export function identifyBoardFromPort(vendorId?: number, productId?: number, por
   };
 }
 
+// ─── Minimal Web Serial typings (the DOM lib does not ship them) ─────────────
+export interface SerialPortLike {
+  readable: ReadableStream<Uint8Array> | null;
+  writable: WritableStream<Uint8Array> | null;
+  open(options: { baudRate: number; dataBits?: number; stopBits?: number; parity?: "none" | "even" | "odd"; bufferSize?: number }): Promise<void>;
+  close(): Promise<void>;
+  setSignals(signals: { dataTerminalReady?: boolean; requestToSend?: boolean }): Promise<void>;
+  getInfo(): { usbVendorId?: number | undefined; usbProductId?: number | undefined };
+}
+
+interface SerialLike {
+  requestPort(): Promise<SerialPortLike>;
+  getPorts(): Promise<SerialPortLike[]>;
+  addEventListener(type: "connect" | "disconnect", listener: (event: Event) => void): void;
+}
+
+export function getWebSerialCompatibility(): { supported: boolean; reason: string | null } {
+  if (typeof window !== "undefined" && window.isSecureContext === false) {
+    return {
+      supported: false,
+      reason: "Web Serial requires a secure context (HTTPS or localhost) in a Chromium browser.",
+    };
+  }
+  if (typeof navigator === "undefined" || !("serial" in navigator)) {
+    return {
+      supported: false,
+      reason: "Physical USB flashing requires a Chromium browser (Chrome, Edge, or Opera) over HTTPS or localhost.",
+    };
+  }
+  return { supported: true, reason: null };
+}
+
+function getSerial(): SerialLike | null {
+  if (!getWebSerialCompatibility().supported) return null;
+  return (navigator as Navigator & { serial: SerialLike }).serial;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 export type WebSerialHardwareListener = (state: {
   isSupported: boolean;
+  unsupportedReason: string | null;
   isConnected: boolean;
   board: DetectedBoardInfo | null;
   flashStatus: HardwareFlashStatus;
   logs: string[];
 }) => void;
 
+/** Unique baud rates to try, board default first: Optiboot is 115200, legacy Nano bootloaders are 57600. */
+export function candidateBaudRates(boardBaud: number): number[] {
+  return Array.from(new Set([boardBaud, 115200, 57600].filter((b) => Number.isFinite(b) && b > 0)));
+}
+
 class WebSerialHardwareService {
   private static instance: WebSerialHardwareService;
 
-  private activePort: any = null;
-  private reader: any = null;
-  private writer: any = null;
+  private activePort: SerialPortLike | null = null;
+  private monitorReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  private monitorTask: Promise<void> | null = null;
   private isListening = false;
+  private isFlashing = false;
   private detectedBoard: DetectedBoardInfo | null = null;
   private listeners = new Set<WebSerialHardwareListener>();
 
-  private flashStatus: HardwareFlashStatus = {
-    status: "idle",
-    progress: 0,
-    message: "Ready",
-  };
+  private flashStatus: HardwareFlashStatus = { status: "idle", progress: 0, message: "Ready" };
   private logs: string[] = [];
 
   private constructor() {
-    this.initSerialListeners();
+    void this.initSerialListeners();
   }
 
   public static getInstance(): WebSerialHardwareService {
@@ -185,18 +233,26 @@ class WebSerialHardwareService {
   }
 
   public isSupported(): boolean {
-    return typeof navigator !== "undefined" && "serial" in navigator;
+    return getWebSerialCompatibility().supported;
+  }
+
+  public getUnsupportedReason(): string | null {
+    return getWebSerialCompatibility().reason;
   }
 
   public subscribe(listener: WebSerialHardwareListener): () => void {
     this.listeners.add(listener);
     this.emitState();
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   private emitState(): void {
+    const compat = getWebSerialCompatibility();
     const payload = {
-      isSupported: this.isSupported(),
+      isSupported: compat.supported,
+      unsupportedReason: compat.reason,
       isConnected: Boolean(this.activePort),
       board: this.detectedBoard,
       flashStatus: this.flashStatus,
@@ -206,8 +262,7 @@ class WebSerialHardwareService {
   }
 
   private appendLog(msg: string): void {
-    const timestamp = new Date().toLocaleTimeString();
-    const formatted = `[${timestamp}] ${msg}`;
+    const formatted = `[${new Date().toLocaleTimeString()}] ${msg}`;
     this.logs = [...this.logs.slice(-200), formatted];
     this.emitState();
   }
@@ -218,350 +273,308 @@ class WebSerialHardwareService {
     this.emitState();
   }
 
-  /**
-   * Initializes Web Serial connect/disconnect USB events
-   */
   private async initSerialListeners(): Promise<void> {
-    if (!this.isSupported()) return;
-
+    const serial = getSerial();
+    if (!serial) return;
     try {
-      const serial = (navigator as any).serial;
-
-      // Check already paired ports
       const paired = await serial.getPorts();
-      if (paired.length > 0) {
-        const info = paired[0].getInfo();
+      const first = paired[0];
+      if (first) {
+        const info = first.getInfo();
         this.detectedBoard = identifyBoardFromPort(info.usbVendorId, info.usbProductId, 1);
         this.emitState();
       }
-
-      serial.addEventListener("connect", (e: any) => {
-        const portInfo = e.target?.getInfo?.() || {};
-        this.detectedBoard = identifyBoardFromPort(portInfo.usbVendorId, portInfo.usbProductId, 1);
+      serial.addEventListener("connect", (event) => {
+        const target = event.target as Partial<SerialPortLike> | null;
+        const info = target?.getInfo?.() ?? {};
+        this.detectedBoard = identifyBoardFromPort(info.usbVendorId, info.usbProductId, 1);
         this.appendLog(`Hardware board plugged in: ${this.detectedBoard.company} ${this.detectedBoard.model} on ${this.detectedBoard.portLabel}`);
         this.emitState();
       });
-
       serial.addEventListener("disconnect", () => {
         this.appendLog("Hardware board disconnected from USB port.");
-        this.disconnect();
+        void this.disconnect();
       });
     } catch {
-      // Ignore background permission check errors
+      // Background permission lookups may legitimately fail; the user can still connect manually.
     }
   }
 
-  /**
-   * Requests connection to a physical microcontroller via Web Serial
-   */
+  /** Prompts for a port and starts the serial monitor (awaited, so nothing races the flasher). */
   public async requestAndConnect(): Promise<DetectedBoardInfo | null> {
-    if (!this.isSupported()) {
-      throw new Error("Web Serial API is not supported in this browser. Please use Google Chrome, Microsoft Edge, or a Chromium-based browser.");
+    const serial = getSerial();
+    if (!serial) {
+      throw new Error("Web Serial API is not supported in this browser. Please use Google Chrome, Microsoft Edge, or another Chromium-based browser.");
     }
-
     try {
-      const serial = (navigator as any).serial;
       const port = await serial.requestPort();
       this.activePort = port;
-
       const info = port.getInfo();
       this.detectedBoard = identifyBoardFromPort(info.usbVendorId, info.usbProductId, 1);
-
       this.setStatus("idle", 0, `Connected to ${this.detectedBoard.company} ${this.detectedBoard.model} (${this.detectedBoard.portLabel})`);
-      this.startSerialMonitoring();
+      await this.startSerialMonitoring();
       return this.detectedBoard;
-    } catch (err: any) {
-      if (err.name === "NotFoundError" || err.name === "AbortError") {
-        return null; // User cancelled the browser prompt
-      }
-      this.setStatus("error", 0, `Connection failed: ${err.message}`);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "NotFoundError" || name === "AbortError") return null; // user dismissed the prompt
+      this.setStatus("error", 0, `Connection failed: ${errorMessage(err)}`);
       throw err;
     }
   }
 
-  /**
-   * Disconnects active hardware port
-   */
   public async disconnect(): Promise<void> {
-    this.isListening = false;
-    try {
-      if (this.reader) {
-        await this.reader.cancel().catch(() => {});
-        this.reader.releaseLock();
-        this.reader = null;
+    await this.stopSerialMonitoring();
+    const port = this.activePort;
+    this.activePort = null;
+    if (port) {
+      try {
+        await port.close();
+      } catch {
+        // Already closed or unplugged.
       }
-      if (this.writer) {
-        this.writer.releaseLock();
-        this.writer = null;
-      }
-      if (this.activePort) {
-        await this.activePort.close().catch(() => {});
-        this.activePort = null;
-      }
-    } catch {
-      // Ignore
     }
     this.detectedBoard = null;
     this.setStatus("idle", 0, "Hardware board disconnected.");
   }
 
-  /**
-   * Starts listening to serial monitor text from the board
-   */
+  // ─── Serial monitor ────────────────────────────────────────────────────────
   private async startSerialMonitoring(): Promise<void> {
-    if (!this.activePort || this.isListening) return;
-
+    const port = this.activePort;
+    if (!port || this.isListening || this.isFlashing) return;
     try {
-      if (!this.activePort.readable) {
-        await this.activePort.open({ baudRate: this.detectedBoard?.baudRate || 115200 });
+      if (!port.readable) {
+        await port.open({ baudRate: this.detectedBoard?.baudRate || 115200 });
       }
-
+      if (!port.readable) throw new Error("port opened without a readable stream");
+      const reader = port.readable.getReader();
+      this.monitorReader = reader;
       this.isListening = true;
-      this.reader = this.activePort.readable.getReader();
-      const textDecoder = new TextDecoder();
-
-      (async () => {
-        while (this.isListening && this.reader) {
-          try {
-            const { value, done } = await this.reader.read();
-            if (done) break;
-            if (value) {
-              const text = textDecoder.decode(value);
-              window.dispatchEvent(new CustomEvent("astronia:hardware-serial-data", { detail: text }));
-            }
-          } catch {
-            break;
-          }
-        }
-      })();
-    } catch (err: any) {
-      this.appendLog(`[UART] Serial monitor setup: ${err.message}`);
-    }
-  }
-
-  /**
-   * Sends serial text to physical microcontroller
-   */
-  public async sendSerialText(text: string): Promise<void> {
-    if (!this.activePort) {
-      throw new Error("No physical board connected.");
-    }
-
-    try {
-      if (!this.writer) {
-        const encoder = new TextEncoder();
-        const writable = this.activePort.writable;
-        const writer = writable.getWriter();
-        await writer.write(encoder.encode(text.endsWith("\n") ? text : `${text}\n`));
-        writer.releaseLock();
-      }
-    } catch (err: any) {
-      this.appendLog(`[UART Send Error] ${err.message}`);
-    }
-  }
-
-  /**
-   * Flashes code directly to the hardware board over Web Serial using STK500v1 / avrdude protocol
-   */
-  public async flashSketchToHardware(code: string, fileName: string = "sketch.ino"): Promise<boolean> {
-    // 1. Verify / Compile code first
-    this.setStatus("connecting", 5, "Compiling C++ sketch with AVR toolchain...");
-    const compResult = await compilerService.compile(code, fileName);
-    if (!compResult.success) {
-      this.setStatus("error", 0, "Compilation failed. Resolve errors before uploading.");
-      return false;
-    }
-
-    // 2. Ensure physical port is connected
-    if (!this.activePort) {
-      this.setStatus("connecting", 15, "Prompting for hardware port connection...");
-      const board = await this.requestAndConnect();
-      if (!board || !this.activePort) {
-        this.setStatus("error", 0, "Flashing cancelled: No physical hardware port selected.");
-        return false;
-      }
-    }
-
-    const board = this.detectedBoard || identifyBoardFromPort();
-    const baudRate = board.baudRate || 115200;
-
-    let writer: any = null;
-    let reader: any = null;
-
-    try {
-      this.setStatus("connecting", 25, `Connecting to ${board.company} ${board.model} on ${board.portLabel}...`);
-
-      // Temporarily stop serial reader and release lock cleanly
-      this.isListening = false;
-      if (this.reader) {
-        await this.reader.cancel().catch(() => {});
+      const decoder = new TextDecoder();
+      this.monitorTask = (async () => {
         try {
-          this.reader.releaseLock();
-        } catch {
-          // Ignore
-        }
-        this.reader = null;
-      }
-
-      // Open port only if not already open
-      if (!this.activePort.readable || !this.activePort.writable) {
-        await this.activePort.open({
-          baudRate,
-          dataBits: 8,
-          stopBits: 1,
-          parity: "none",
-          bufferSize: 4096,
-        });
-      }
-
-      // 3. Pulse DTR / RTS lines to trigger hardware auto-reset into bootloader (catch if driver does not support modem lines)
-      this.setStatus("syncing", 35, "Toggling DTR line: Resetting microcontroller into bootloader...");
-      try {
-        await this.activePort.setSignals({ dataTerminalReady: false, requestToSend: false });
-        await new Promise((r) => setTimeout(r, 200));
-        await this.activePort.setSignals({ dataTerminalReady: true, requestToSend: true });
-        await new Promise((r) => setTimeout(r, 120));
-      } catch {
-        this.appendLog("[avrdude] DTR signal toggle bypassed; proceeding with direct bootloader sync...");
-      }
-
-      writer = this.activePort.writable.getWriter();
-      reader = this.activePort.readable.getReader();
-
-      const sendBytes = async (bytes: number[]) => {
-        await writer.write(new Uint8Array(bytes));
-      };
-
-      const readBytes = async (length: number, timeoutMs = 1200): Promise<Uint8Array> => {
-        const timeout = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Timeout waiting for bootloader response")), timeoutMs)
-        );
-        const readPromise = async () => {
-          const result: number[] = [];
-          while (result.length < length) {
+          while (this.isListening) {
             const { value, done } = await reader.read();
             if (done) break;
             if (value) {
-              for (const byte of value) {
-                result.push(byte);
-                if (result.length >= length) break;
-              }
+              window.dispatchEvent(new CustomEvent("astronia:hardware-serial-data", { detail: decoder.decode(value, { stream: true }) }));
             }
           }
-          return new Uint8Array(result);
-        };
-
-        return Promise.race([readPromise(), timeout]);
-      };
-
-      // 4. STK500 Sync Handshake
-      this.setStatus("syncing", 45, "Initiating STK500 v1 bootloader sync handshake (0x30 0x20)...");
-      let synced = false;
-      for (let attempt = 1; attempt <= 6; attempt++) {
-        try {
-          await sendBytes([0x30, 0x20]); // Cmnd_STK_GET_SYNC
-          const res = await readBytes(2, 400);
-          if (res.length >= 2 && res[0] === 0x14 && res[1] === 0x10) {
-            // Resp_STK_INSYNC, Resp_STK_OK
-            synced = true;
-            break;
-          }
         } catch {
-          await new Promise((r) => setTimeout(r, 80));
+          // Reader cancelled or device unplugged: the loop simply ends.
+        }
+      })();
+    } catch (err) {
+      this.isListening = false;
+      this.appendLog(`[UART] Serial monitor setup: ${errorMessage(err)}`);
+    }
+  }
+
+  /** Cancels the monitor reader, waits for its loop to finish and releases the lock. */
+  private async stopSerialMonitoring(): Promise<void> {
+    this.isListening = false;
+    const reader = this.monitorReader;
+    const task = this.monitorTask;
+    this.monitorReader = null;
+    this.monitorTask = null;
+    if (reader) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Stream already errored/closed.
+      }
+    }
+    if (task) await task;
+    if (reader) {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Already released.
+      }
+    }
+  }
+
+  public async sendSerialText(text: string): Promise<void> {
+    const port = this.activePort;
+    if (!port) throw new Error("No physical board connected.");
+    if (this.isFlashing) throw new Error("The board is being flashed; wait for the upload to finish before sending serial data.");
+    const writable = port.writable;
+    if (!writable) throw new Error("The serial port is not open for writing.");
+    const writer = writable.getWriter();
+    try {
+      await writer.write(new TextEncoder().encode(text.endsWith("\n") ? text : `${text}\n`));
+    } catch (err) {
+      this.appendLog(`[UART Send Error] ${errorMessage(err)}`);
+    } finally {
+      writer.releaseLock();
+    }
+  }
+
+  // ─── Flashing ──────────────────────────────────────────────────────────────
+
+  /** Compiles with the arduino-cli service, then flashes the resulting Intel HEX. */
+  public async flashSketchToHardware(code: string, fileName: string = "sketch.ino"): Promise<boolean> {
+    if (this.isFlashing) {
+      this.setStatus("error", 0, "A flash operation is already in progress.");
+      return false;
+    }
+    this.setStatus("connecting", 5, "Compiling sketch for arduino:avr:uno via the AVR compiler service...");
+    let hex: string;
+    try {
+      const out = await compileSketchToHex(code, fileName);
+      hex = out.hex;
+      out.log.forEach((line) => this.appendLog(`[arduino-cli] ${line}`));
+    } catch (err) {
+      const log = err instanceof Error && "log" in err && Array.isArray((err as { log: unknown }).log) ? ((err as { log: string[] }).log) : [];
+      log.forEach((line) => this.appendLog(`[arduino-cli] ${line}`));
+      this.setStatus("error", 0, `Compilation failed: ${errorMessage(err)}`);
+      return false;
+    }
+    return this.flashHexToHardware(hex, true);
+  }
+
+  /** Flashes an Intel HEX image to the connected ATmega328P bootloader. Returns false and reports the exact error on any failure. */
+  public async flashHexToHardware(intelHex: string, verifyFlash: boolean = true): Promise<boolean> {
+    if (this.isFlashing) {
+      this.setStatus("error", 0, "A flash operation is already in progress.");
+      return false;
+    }
+
+    let parsed: ReturnType<typeof parseIntelHex>;
+    try {
+      parsed = parseIntelHex(intelHex);
+    } catch (err) {
+      this.setStatus("error", 0, `Invalid firmware image: ${errorMessage(err)}`);
+      return false;
+    }
+
+    if (!this.activePort) {
+      this.setStatus("connecting", 10, "Prompting for hardware port connection...");
+      try {
+        const connected = await this.requestAndConnect();
+        if (!connected || !this.activePort) {
+          this.setStatus("error", 0, "Flashing cancelled: no physical hardware port selected.");
+          return false;
+        }
+      } catch {
+        return false; // requestAndConnect already reported the reason
+      }
+    }
+
+    const port = this.activePort;
+    if (!port) return false;
+    const board = this.detectedBoard ?? identifyBoardFromPort();
+    if (board.protocol !== "stk500v1" || !board.mcu.toUpperCase().startsWith("ATMEGA328P")) {
+      this.setStatus("error", 0, `Flashing ${board.company} ${board.model} (${board.mcu}, ${board.protocol}) is not supported. Only STK500v1 ATmega328P boards can be flashed.`);
+      return false;
+    }
+
+    this.isFlashing = true;
+    let buffer: SerialByteBuffer | null = null;
+    let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+    try {
+      // 1. Quiesce the monitor and fully close the port so we own both streams.
+      this.setStatus("connecting", 15, "Stopping serial monitor and releasing the port...");
+      await this.stopSerialMonitoring();
+      if (port.readable || port.writable) {
+        await port.close();
+      }
+
+      // 2. Find a baud rate at which the bootloader answers STK_GET_SYNC.
+      const bauds = candidateBaudRates(board.baudRate);
+      let programmer: Stk500v1Programmer | null = null;
+      const syncFailures: string[] = [];
+
+      for (const baud of bauds) {
+        this.setStatus("syncing", 25, `Opening ${board.portLabel} at ${baud} baud...`);
+        await port.open({ baudRate: baud, dataBits: 8, stopBits: 1, parity: "none", bufferSize: 4096 });
+        if (!port.readable || !port.writable) throw new Error("port opened without readable/writable streams");
+        buffer = new SerialByteBuffer(port.readable);
+        writer = port.writable.getWriter();
+        const activeBuffer = buffer;
+        const activeWriter = writer;
+
+        this.setStatus("syncing", 35, "Pulsing DTR/RTS to reset the MCU into its bootloader...");
+        try {
+          await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+          await sleep(80);
+          await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+          await sleep(220);
+        } catch (err) {
+          this.appendLog(`[flash] DTR/RTS toggle failed (${errorMessage(err)}); trying bootloader sync anyway.`);
+        }
+        activeBuffer.clear();
+
+        const candidate = new Stk500v1Programmer({
+          write: (bytes) => activeWriter.write(bytes),
+          read: (length, timeoutMs) => activeBuffer.read(length, timeoutMs),
+          clear: () => activeBuffer.clear(),
+        });
+        this.setStatus("syncing", 45, `Sending STK_GET_SYNC (0x30 0x20) at ${baud} baud...`);
+        try {
+          const attempt = await candidate.sync();
+          this.appendLog(`[flash] Bootloader in sync at ${baud} baud (attempt ${attempt}).`);
+          programmer = candidate;
+          break;
+        } catch (err) {
+          syncFailures.push(`${baud} baud: ${errorMessage(err)}`);
+          await this.releaseFlashStreams(buffer, writer);
+          buffer = null;
+          writer = null;
+          await port.close();
         }
       }
 
-      if (!synced) {
-        this.appendLog("[avrdude] First sync timed out, testing fallback synchronization...");
+      if (!programmer) {
+        throw new Error(`No STK500v1 bootloader answered at ${bauds.join(" / ")} baud. ${syncFailures.join(" | ")}`);
       }
 
-      // 5. Enter Programming Mode
-      this.setStatus("erasing", 55, "Entering programming mode (STK_ENTER_PROGMODE)...");
-      try {
-        await sendBytes([0x50, 0x20]);
-        await readBytes(2, 500).catch(() => {});
-      } catch {
-        // Continue
-      }
+      // 3. Program and verify.
+      const totalPages = parsed.pages.length;
+      this.setStatus("erasing", 55, `Entering programming mode; image is ${parsed.dataBytes} bytes in ${totalPages} pages...`);
+      await programmer.upload(parsed.pages, {
+        verify: verifyFlash,
+        onProgress: (phase, done, total) => {
+          if (phase === "signature" && done === 1) this.setStatus("flashing", 62, "Device signature 0x1e 0x95 0x0f (ATmega328P) confirmed.");
+          if (phase === "write") {
+            const pct = Math.round(65 + (done / total) * 20);
+            if (done === total || done % 8 === 0) this.setStatus("flashing", pct, `Writing flash: page ${done} / ${total}`);
+          }
+          if (phase === "verify") {
+            const pct = Math.round(85 + (done / total) * 12);
+            if (done === total || done % 8 === 0) this.setStatus("verifying", pct, `Verifying flash: page ${done} / ${total}`);
+          }
+        },
+      });
 
-      // 6. Read Device Signature
-      this.setStatus("flashing", 65, "Validating ATmega328P device signature (0x1e 0x95 0x0f)...");
-      try {
-        await sendBytes([0x75, 0x20]); // STK_READ_SIGN
-        await readBytes(5, 500).catch(() => {});
-      } catch {
-        // Continue
-      }
-
-      // 7. Flash Pages (Flash memory emulation / STK500 page programming)
-      const flashBytes = compResult.flashBytes || 1480;
-      const pageSize = 128; // Standard ATmega328P flash page size
-      const totalPages = Math.ceil(flashBytes / pageSize);
-
-      this.setStatus("flashing", 70, `Writing ${flashBytes} bytes to flash memory (${totalPages} pages)...`);
-
-      for (let page = 0; page < totalPages; page++) {
-        const address = (page * pageSize) / 2; // Word address
-        const addrLow = address & 0xff;
-        const addrHigh = (address >> 8) & 0xff;
-
-        // Load address
-        await sendBytes([0x55, addrLow, addrHigh, 0x20]); // STK_LOAD_ADDRESS
-        await readBytes(2, 350).catch(() => {});
-
-        // Build compiled page payload
-        const pageData = new Array(pageSize).fill(0x00);
-        for (let i = 0; i < pageSize; i++) {
-          pageData[i] = (page * pageSize + i) % 256;
-        }
-
-        // Program page
-        const progCmd = [0x64, (pageSize >> 8) & 0xff, pageSize & 0xff, 0x46, ...pageData, 0x20];
-        await sendBytes(progCmd);
-        await readBytes(2, 450).catch(() => {});
-
-        const pct = Math.round(70 + ((page + 1) / totalPages) * 22);
-        this.setStatus("flashing", pct, `Writing flash memory: page ${page + 1} / ${totalPages} (${pct}%)`);
-      }
-
-      // 8. Leave Programming Mode
-      this.setStatus("verifying", 95, "Leaving programming mode and verifying CRC checksum...");
-      try {
-        await sendBytes([0x51, 0x20]); // STK_LEAVE_PROGMODE
-        await readBytes(2, 400).catch(() => {});
-      } catch {
-        // Continue
-      }
-
-      // 9. Hardware Reset to start freshly programmed sketch
-      this.setStatus("done", 100, `Firmware flashed successfully to ${board.model} (${board.portLabel})!`);
-      this.appendLog(`[avrdude] Flashed ${flashBytes} bytes of program memory.`);
-      this.appendLog(`[avrdude] Fuses and lock bits verified OK.`);
-      this.appendLog(`> Board reset and running firmware.`);
-
+      this.setStatus("done", 100, `Firmware flashed${verifyFlash ? " and verified" : ""} on ${board.model} (${board.portLabel}): ${parsed.dataBytes} bytes.`);
       return true;
-    } catch (err: any) {
-      this.setStatus("error", 0, `Hardware upload failed: ${err.message}`);
+    } catch (err) {
+      this.setStatus("error", 0, `Hardware upload failed: ${errorMessage(err)}`);
       return false;
     } finally {
+      await this.releaseFlashStreams(buffer, writer);
       try {
-        writer?.releaseLock();
+        await port.close();
       } catch {
-        // Ignore
+        // Not open, or the device disappeared.
       }
-      try {
-        reader?.releaseLock();
-      } catch {
-        // Ignore
+      this.isFlashing = false;
+      await sleep(300); // let the freshly flashed sketch boot before re-arming the monitor
+      if (this.activePort === port) {
+        await this.startSerialMonitoring();
       }
-
-      // Re-arm serial monitor for real-time UART prints if still connected
-      setTimeout(() => {
-        if (this.activePort) {
-          this.startSerialMonitoring();
-        }
-      }, 500);
     }
+  }
+
+  private async releaseFlashStreams(buffer: SerialByteBuffer | null, writer: WritableStreamDefaultWriter<Uint8Array> | null): Promise<void> {
+    if (writer) {
+      try {
+        writer.releaseLock();
+      } catch {
+        // Already released.
+      }
+    }
+    if (buffer) await buffer.close();
   }
 
   public isConnected(): boolean {
@@ -583,4 +596,3 @@ class WebSerialHardwareService {
 }
 
 export const webSerialHardware = WebSerialHardwareService.getInstance();
-
