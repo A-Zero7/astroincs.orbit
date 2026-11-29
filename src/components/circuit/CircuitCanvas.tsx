@@ -294,7 +294,7 @@ export default function CircuitCanvas({
 
   const [liveCursorPos, setLiveCursorPos] = useState<PinPosition | null>(null);
 
-  // Alignment guide state for TinkerCAD-style snapping
+  // Alignment guide state for magnetic grid snapping
   const [alignGuides, setAlignGuides] = useState<{
     h: boolean;  // horizontal alignment active
     v: boolean;  // vertical alignment active

@@ -1,21 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Lenis from "lenis";
-import {
-  getSavedProjectsFromStorage,
-  deleteSavedProjectFromStorage,
-  type SavedProjectItem,
-} from "../../core/project/savedProjectsStore";
-import type { UserProfile } from "../../core/auth/userAuthStore";
 import { CursorStarTrail } from "../common/CursorStarTrail";
+import { OrbitBrandMark } from "../common/AstroniaLogo";
 
 interface AstroniaHomePageProps {
   onLaunchStudio: () => void;
   onLoadTemplate: (templateId: string) => void;
-  onLoadSavedProject?: (project: SavedProjectItem) => void;
-  currentUser?: UserProfile | null;
-  onOpenAuth?: () => void;
-  onOpenProfile?: () => void;
+  onOpenFromFileExplorer?: () => void;
 }
 
 interface ComponentItem {
@@ -51,33 +43,35 @@ const renderComponentSymbol = (id: string) => {
     case "alpha":
       return (
         <svg viewBox="0 0 64 64" className="comp-symbol-svg" fill="none">
-          <polygon
-            points="32,6 55,19.3 55,44.7 32,58 9,44.7 9,19.3"
-            fill="rgba(255,255,255,0.04)"
-            stroke="#ffffff"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          <rect
-            x="22"
-            y="20"
-            width="20"
-            height="24"
-            rx="2"
-            fill="rgba(255,255,255,0.08)"
-            stroke="#ffffff"
-            strokeWidth="1.5"
-          />
-          <path d="M28 20 A4 4 0 0 0 36 20" fill="transparent" stroke="#ffffff" strokeWidth="1.3" />
-          <line x1="13" y1="26" x2="22" y2="26" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="11" y1="32" x2="22" y2="32" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="13" y1="38" x2="22" y2="38" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="42" y1="26" x2="51" y2="26" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="42" y1="32" x2="53" y2="32" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="42" y1="38" x2="51" y2="38" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-          <line x1="32" y1="11" x2="32" y2="17" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
-          <line x1="32" y1="47" x2="32" y2="53" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
-          <text x="32" y="34.5" fill="#ffffff" fontSize="6" fontFamily="monospace" fontWeight="700" textAnchor="middle" letterSpacing="0.5">MCU</text>
+          <g transform="rotate(90 32 32)">
+            <polygon
+              points="32,6 55,19.3 55,44.7 32,58 9,44.7 9,19.3"
+              fill="rgba(255,255,255,0.04)"
+              stroke="#ffffff"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <rect
+              x="22"
+              y="20"
+              width="20"
+              height="24"
+              rx="2"
+              fill="rgba(255,255,255,0.08)"
+              stroke="#ffffff"
+              strokeWidth="1.5"
+            />
+            <path d="M28 20 A4 4 0 0 0 36 20" fill="transparent" stroke="#ffffff" strokeWidth="1.3" />
+            <line x1="13" y1="26" x2="22" y2="26" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="11" y1="32" x2="22" y2="32" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="13" y1="38" x2="22" y2="38" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="42" y1="26" x2="51" y2="26" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="42" y1="32" x2="53" y2="32" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="42" y1="38" x2="51" y2="38" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+            <line x1="32" y1="11" x2="32" y2="17" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
+            <line x1="32" y1="47" x2="32" y2="53" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
+          </g>
+          <text x="32" y="32" fill="#ffffff" fontSize="6" fontFamily="monospace" fontWeight="700" textAnchor="middle" dominantBaseline="central" letterSpacing="0.5">MCU</text>
         </svg>
       );
     case "breadboard":
@@ -619,14 +613,30 @@ const ALPHA_PHOTOS = {
   bench: { src: "/images/landing/bench.webp", alt: "Physical workbench test with Astronics Alpha connected to a breadboard and oscilloscope" },
 } as const;
 
+const ASTRONICS_SITE_URL = "https://astronics.net";
+
+const ASTRONICS_SHOP_URL =
+  ((import.meta.env as Record<string, string | undefined> | undefined)?.VITE_ASTRONICS_SHOP_URL ?? "").trim() ||
+  "https://astronics.in/#shop";
+
+type LandingSection = "home" | "workspaces" | "components" | "templates" | "about";
+
+const LANDING_NAV_TABS: ReadonlyArray<{ id: LandingSection; label: string }> = [
+  { id: "home", label: "Home" },
+  { id: "workspaces", label: "Workspaces" },
+  { id: "components", label: "Components" },
+  { id: "templates", label: "Templates" },
+  { id: "about", label: "About" },
+];
+
 const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
   onLaunchStudio,
   onLoadTemplate,
-  onLoadSavedProject,
-  currentUser = null,
-  onOpenAuth,
-  onOpenProfile,
+  onOpenFromFileExplorer,
 }) => {
+  const [activePage, setActivePage] = useState<LandingSection>("home");
+  const [navDirection, setNavDirection] = useState<1 | -1>(1);
+  const pendingAnchorRef = useRef<string | null>(null);
   const [wsTab, setWsTab] = useState<"design" | "develop" | "explore">("design");
   const [selectedCompCategory, setSelectedCompCategory] = useState<string>("all");
   const [hoveredCompId, setHoveredCompId] = useState<string | null>(null);
@@ -638,10 +648,7 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
-
-  const [savedProjects, setSavedProjects] = useState<SavedProjectItem[]>(() =>
-    getSavedProjectsFromStorage()
-  );
+  const [infoModal, setInfoModal] = useState<"privacy" | "terms" | "support" | null>(null);
 
   const lenisRef = useRef<Lenis | null>(null);
 
@@ -678,6 +685,7 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
       }
       if (e.key === "Escape") {
         setIsSearchOpen(false);
+        setInfoModal(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -695,9 +703,45 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
     const el = document.getElementById(id);
     if (!el) return;
     if (lenisRef.current) {
-      lenisRef.current.scrollTo(el, { offset: -64, duration: 1.05 });
+      lenisRef.current.scrollTo(el, { offset: -74, duration: 0.9 });
     } else {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const navigateTo = (page: LandingSection, anchorId?: string) => {
+    setIsSearchOpen(false);
+    if (page === activePage) {
+      if (anchorId) {
+        scrollTo(anchorId);
+      } else if (lenisRef.current) {
+        lenisRef.current.scrollTo(0, { duration: 0.55 });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return;
+    }
+
+    const prevIndex = LANDING_NAV_TABS.findIndex((t) => t.id === activePage);
+    const nextIndex = LANDING_NAV_TABS.findIndex((t) => t.id === page);
+    setNavDirection(nextIndex >= prevIndex ? 1 : -1);
+    pendingAnchorRef.current = anchorId ?? null;
+    setActivePage(page);
+  };
+
+  const handleTabTransitionExitComplete = () => {
+    const anchor = pendingAnchorRef.current;
+    pendingAnchorRef.current = null;
+    if (anchor) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          scrollTo(anchor);
+        });
+      });
+    } else if (lenisRef.current) {
+      lenisRef.current.scrollTo(0, { immediate: true });
+    } else {
+      window.scrollTo(0, 0);
     }
   };
 
@@ -706,18 +750,11 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
     return COMPONENTS.filter((c) => c.category === selectedCompCategory);
   }, [selectedCompCategory]);
 
-  const handleDeleteSavedProject = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (window.confirm("Remove this saved project from recents?")) {
-      setSavedProjects(deleteSavedProjectFromStorage(id));
-    }
-  };
-
   const currentPinDetail = PIN_DETAILS[selectedPin] ?? PIN_DETAILS.D13!;
 
   const handleCopyPinCode = () => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(currentPinDetail.example).catch(() => {});
+      navigator.clipboard.writeText(currentPinDetail.example).catch(() => { });
     }
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1400);
@@ -749,16 +786,19 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
     []
   );
 
-  const searchItems = [
-    { label: "One project, three workspaces", tag: "Workspaces", id: "workspaces" },
-    { label: "Component Library", tag: "Components", id: "component-lab" },
-    { label: "A complete bench, without the bench", tag: "Features", id: "features" },
-    { label: "Verified Circuit Starters", tag: "Templates", id: "templates" },
-    { label: "Your Recents", tag: "Recents", id: "your-recents" },
-    { label: "Your Profile", tag: "Profile", id: "profile" },
-    { label: "Astronics Alpha & Documentation", tag: "Alpha Board", id: "alpha-board" },
-    { label: "Frequently Asked Questions", tag: "FAQ", id: "faq" },
-  ].filter(
+  const searchItems = (
+    [
+      { label: "Home — ORBIT Overview", tag: "Home", page: "home" },
+      { label: "One project, three workspaces & Astronics Alpha", tag: "Workspaces", page: "workspaces" },
+      { label: "Astronics Alpha Board & Pinout Docs", tag: "Alpha Board", page: "workspaces", id: "alpha-board" },
+      { label: "Component Library", tag: "Components", page: "components" },
+      { label: "Verified Circuit Starters", tag: "Templates", page: "templates" },
+      { label: "Open Project from File Explorer", tag: "File Explorer", page: "templates", id: "file-explorer" },
+      { label: "A complete bench, without the bench", tag: "Features", page: "home", id: "features" },
+      { label: "About ORBIT, Community & Astronics", tag: "About", page: "about" },
+      { label: "Frequently Asked Questions", tag: "FAQ", page: "about", id: "faq" },
+    ] satisfies Array<{ label: string; tag: string; page: LandingSection; id?: string | undefined }>
+  ).filter(
     (item) =>
       !searchQuery.trim() ||
       item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -790,6 +830,8 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
           min-height: 100vh;
+          display: flex;
+          flex-direction: column;
           background-color: var(--bg-base);
           color: var(--text-primary);
           font-family: var(--font-sans);
@@ -878,16 +920,20 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           .orbit-landing-root .live-dot { animation: ol-status-blink 1.6s ease-in-out infinite; }
         }
 
-        /* Header */
+        /* Fixed Top Glassmorphism Header */
         .orbit-landing-root .site-header {
-          position: sticky;
+          position: fixed;
           top: 0;
+          left: 0;
+          right: 0;
+          width: 100%;
           z-index: 90;
           height: 60px;
-          background: rgba(0, 0, 0, 0.86);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-          border-bottom: 1px solid var(--border-subtle);
+          background: rgba(5, 7, 11, 0.58);
+          backdrop-filter: blur(20px) saturate(160%);
+          -webkit-backdrop-filter: blur(20px) saturate(160%);
+          border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+          box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
         }
         .orbit-landing-root .header-inner {
           height: 100%;
@@ -919,9 +965,10 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           padding: 0;
         }
         .orbit-landing-root .nav-btn {
+          position: relative;
           background: none;
           border: none;
-          padding: 4px 0;
+          padding: 6px 2px;
           color: var(--text-secondary);
           font-size: 13px;
           font-weight: 500;
@@ -929,6 +976,30 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           transition: color 150ms ease;
         }
         .orbit-landing-root .nav-btn:hover { color: var(--text-primary); }
+        .orbit-landing-root .nav-btn[aria-current="page"] {
+          color: #ffffff;
+          font-weight: 600;
+        }
+        .orbit-landing-root .nav-active-indicator {
+          position: absolute;
+          left: 0;
+          right: 0;
+          bottom: -2px;
+          height: 2px;
+          background: var(--accent);
+          border-radius: 2px;
+        }
+        .orbit-landing-root #main-content {
+          overflow-x: clip;
+        }
+        .orbit-landing-root img {
+          -webkit-user-drag: none;
+          -webkit-user-select: none;
+          user-select: none;
+        }
+        .orbit-landing-root .mobile-nav-strip {
+          display: none;
+        }
         .orbit-landing-root .header-actions {
           display: flex;
           align-items: center;
@@ -981,7 +1052,7 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           transform: translateY(-2px);
         }
 
-        .orbit-landing-root main { position: relative; z-index: 1; }
+        .orbit-landing-root main { position: relative; z-index: 1; flex: 1; padding-top: 60px; }
         .orbit-landing-root .section-band {
           position: relative;
           padding: 84px 0;
@@ -1044,13 +1115,7 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           line-height: 1.65;
           color: var(--text-secondary);
         }
-        .orbit-landing-root .hero-ctas { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-        .orbit-landing-root .hero-hint {
-          margin: 0 0 28px;
-          font-size: 12px;
-          color: var(--text-muted);
-          font-family: var(--font-mono);
-        }
+        .orbit-landing-root .hero-ctas { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 28px; }
         .orbit-landing-root .kbd-box {
           padding: 2px 6px;
           background: var(--bg-raised);
@@ -1426,39 +1491,186 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
         .orbit-landing-root .docs-cards-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
         .orbit-landing-root .doc-rule-card { background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 18px; }
 
-        /* Community & FAQ */
+        /* About, Community & FAQ */
+        .orbit-landing-root .about-editorial-hero {
+          max-width: 680px;
+          margin: 0 auto;
+          padding: 16px 0 64px;
+        }
+        .orbit-landing-root .about-editorial-header {
+          text-align: center;
+          margin-bottom: 44px;
+        }
+        .orbit-landing-root .about-editorial-h1 {
+          margin: 0 0 12px;
+          font-family: var(--font-display);
+          font-size: clamp(2.15rem, 4.4vw, 3.35rem);
+          font-weight: 800;
+          letter-spacing: -0.03em;
+          line-height: 1.08;
+          color: #ffffff;
+        }
+        .orbit-landing-root .about-editorial-sub {
+          margin: 0;
+          font-size: 15px;
+          line-height: 1.6;
+          color: var(--text-secondary);
+        }
+        .orbit-landing-root .about-editorial-intro {
+          margin: 0 0 36px;
+          font-size: 15.5px;
+          line-height: 1.72;
+          color: #e2e8f0;
+        }
+        .orbit-landing-root .about-editorial-block {
+          margin-bottom: 30px;
+        }
+        .orbit-landing-root .about-editorial-block:last-child {
+          margin-bottom: 0;
+        }
+        .orbit-landing-root .about-editorial-block h3 {
+          margin: 0 0 8px;
+          font-family: var(--font-display);
+          font-size: 18px;
+          font-weight: 700;
+          letter-spacing: -0.01em;
+          color: #ffffff;
+        }
+        .orbit-landing-root .about-editorial-block p {
+          margin: 0;
+          font-size: 15px;
+          line-height: 1.72;
+          color: var(--text-secondary);
+        }
+        .orbit-landing-root .about-editorial-link {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          margin-top: 10px;
+          font-size: 14.5px;
+          font-weight: 600;
+          color: #38bdf8;
+          text-decoration: none;
+          background: none;
+          border: none;
+          padding: 0;
+          cursor: pointer;
+          transition: color 150ms ease, opacity 150ms ease;
+        }
+        .orbit-landing-root .about-editorial-link:hover {
+          color: #7dd3fc;
+        }
+        .orbit-landing-root .about-community-wrap {
+          padding-top: 56px;
+          border-top: 1px solid var(--border-subtle);
+        }
+        .orbit-landing-root .about-faq-wrap {
+          margin-top: 56px;
+          padding-top: 48px;
+          border-top: 1px solid var(--border-subtle);
+        }
         .orbit-landing-root .community-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 36px; align-items: center; }
         .orbit-landing-root .community-card-img { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-surface); }
         .orbit-landing-root .community-card-img img { display: block; width: 100%; height: auto; }
-        .orbit-landing-root .faq-list { margin-top: 28px; display: flex; flex-direction: column; gap: 10px; max-width: 820px; }
+        .orbit-landing-root .faq-list { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; max-width: 860px; }
         .orbit-landing-root .faq-item { background: linear-gradient(145deg, rgba(17,17,17,0.95), rgba(10,10,10,0.98)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
-        .orbit-landing-root .faq-item summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 16px 18px; font-size: 14.5px; font-weight: 600; cursor: pointer; }
+        .orbit-landing-root .faq-item summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; font-size: 14.5px; font-weight: 600; cursor: pointer; }
         .orbit-landing-root .faq-item summary::-webkit-details-marker { display: none; }
-        .orbit-landing-root .faq-answer { padding: 0 18px 18px 34px; font-size: 13.5px; line-height: 1.65; color: var(--text-secondary); }
+        .orbit-landing-root .faq-answer { padding: 0 18px 18px; font-size: 13.5px; line-height: 1.65; color: var(--text-secondary); }
+
+        /* Astronics-style Black Footer */
+        .orbit-landing-root .orbit-footer {
+          position: relative;
+          z-index: 1;
+          background: #000000;
+          border-top: 1px solid var(--border-subtle);
+          padding: 56px 0 36px;
+        }
+        .orbit-landing-root .orbit-footer-grid {
+          display: grid;
+          grid-template-columns: minmax(0, 1.65fr) repeat(3, minmax(0, 1fr));
+          gap: 40px;
+          align-items: start;
+        }
+        .orbit-landing-root .orbit-footer-heading {
+          margin: 0 0 16px;
+          font-family: var(--font-mono);
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.12em;
+          text-transform: uppercase;
+          color: #ffffff;
+        }
+        .orbit-landing-root .orbit-footer-links {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .orbit-landing-root .orbit-footer-link {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          background: none;
+          border: none;
+          padding: 0;
+          font-family: var(--font-sans);
+          font-size: 13.5px;
+          color: var(--text-secondary);
+          text-decoration: none;
+          cursor: pointer;
+          transition: color 150ms ease;
+          text-align: left;
+        }
+        .orbit-landing-root .orbit-footer-link:hover { color: #ffffff; }
+        .orbit-landing-root .orbit-footer-bottom {
+          margin-top: 44px;
+          padding-top: 22px;
+          border-top: 1px solid var(--border-subtle);
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          font-size: 12px;
+          color: var(--text-muted);
+        }
 
         @media (max-width: 1024px) {
           .orbit-landing-root .hero-grid,
           .orbit-landing-root .ws-panel-inner,
           .orbit-landing-root .recents-grid,
-          .orbit-landing-root .profile-grid,
           .orbit-landing-root .alpha-top-grid,
           .orbit-landing-root .community-grid { grid-template-columns: 1fr; }
           .orbit-landing-root .hero-img-wrap img { width: 100%; }
           .orbit-landing-root .steps-strip,
           .orbit-landing-root .features-grid,
           .orbit-landing-root .starters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .orbit-landing-root .orbit-footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .orbit-landing-root .nav-list { display: none; }
+          .orbit-landing-root .mobile-nav-strip {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            overflow-x: auto;
+            padding: 6px 28px 10px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+          }
+          .orbit-landing-root .site-header { height: auto; }
+          .orbit-landing-root .header-inner { height: 56px; }
+          .orbit-landing-root main { padding-top: 96px; }
         }
         @media (max-width: 680px) {
           .orbit-landing-root .steps-strip,
           .orbit-landing-root .features-grid,
           .orbit-landing-root .starters-grid,
+          .orbit-landing-root .orbit-footer-grid,
           .orbit-landing-root .hero-stats,
           .orbit-landing-root .pins-doc-grid,
           .orbit-landing-root .docs-cards-grid,
-          .orbit-landing-root .docs-tablist,
-          .orbit-landing-root .saved-list,
-          .orbit-landing-root .profile-stats { grid-template-columns: 1fr; }
+          .orbit-landing-root .docs-tablist { grid-template-columns: 1fr; }
           .orbit-landing-root .studio-body-grid { grid-template-columns: 1fr; }
           .orbit-landing-root .studio-side, .orbit-landing-root .studio-inspector { display: none; }
           .orbit-landing-root .search-trigger { display: none; }
@@ -1495,26 +1707,35 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
         ))}
       </div>
 
-      {/* Header */}
+      {/* Fixed Glassmorphism Header */}
       <header className="site-header">
         <div className="container header-inner">
-          <button type="button" className="brand-btn" onClick={() => scrollTo("top")}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.8" />
-              <ellipse cx="12" cy="12" rx="10.5" ry="4" transform="rotate(-28 12 12)" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="17.5" cy="7.5" r="1.8" fill="var(--accent)" />
-            </svg>
+          <button type="button" className="brand-btn" onClick={() => navigateTo("home")}>
+            <OrbitBrandMark size={20} accentColor="var(--accent)" />
             <span>ORBIT</span>
           </button>
 
           <nav aria-label="Primary">
             <ul className="nav-list">
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("workspaces")}>Workspaces</button></li>
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("component-lab")}>Components</button></li>
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("features")}>Features</button></li>
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("templates")}>Templates</button></li>
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("alpha-board")}>Alpha board</button></li>
-              <li><button type="button" className="nav-btn" onClick={() => scrollTo("faq")}>FAQ</button></li>
+              {LANDING_NAV_TABS.map((tab) => (
+                <li key={tab.id}>
+                  <button
+                    type="button"
+                    className="nav-btn"
+                    aria-current={activePage === tab.id ? "page" : undefined}
+                    onClick={() => navigateTo(tab.id)}
+                  >
+                    {tab.label}
+                    {activePage === tab.id && (
+                      <motion.span
+                        layoutId="orbit-desktop-nav-indicator"
+                        className="nav-active-indicator"
+                        transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                      />
+                    )}
+                  </button>
+                </li>
+              ))}
             </ul>
           </nav>
 
@@ -1522,684 +1743,898 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
             <button type="button" className="search-trigger" onClick={() => setIsSearchOpen(true)} aria-label="Search ORBIT sections">
               <span>Search</span>
             </button>
-            <button
-              type="button"
-              className="ol-btn ol-btn-ghost"
-              aria-label="Profile"
-              style={{ width: "32px", padding: 0 }}
-              onClick={() => (onOpenProfile ? onOpenProfile() : scrollTo("profile"))}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="var(--accent)" strokeWidth="2" />
-                <circle cx="12" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.6" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="ol-btn ol-btn-ghost"
-              onClick={() => (onOpenAuth ? onOpenAuth() : scrollTo("profile"))}
-            >
-              {currentUser ? currentUser.name.split(" ")[0] : "Sign in"}
-            </button>
             <button type="button" className="ol-btn ol-btn-white" onClick={() => onLaunchStudio()}>
               Open Studio
             </button>
           </div>
         </div>
+
+        <nav aria-label="Mobile sections" className="mobile-nav-strip">
+          {LANDING_NAV_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className="nav-btn"
+              aria-current={activePage === tab.id ? "page" : undefined}
+              onClick={() => navigateTo(tab.id)}
+            >
+              {tab.label}
+              {activePage === tab.id && (
+                <motion.span
+                  layoutId="orbit-mobile-nav-indicator"
+                  className="nav-active-indicator"
+                  transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                />
+              )}
+            </button>
+          ))}
+        </nav>
       </header>
 
       <main id="main-content">
-        {/* 1. HERO */}
-        <section id="top" className="hero-band">
-          <div className="container hero-grid">
-            <div>
-              <span className="eyebrow-text">BROWSER-NATIVE ELECTRONICS STUDIO</span>
-              <h1 className="hero-h1">
-                Design it.<br />
-                Simulate it.<br />
-                <span className="hero-h1-accent">Flash it.</span>
-              </h1>
-              <p className="hero-desc">
-                Wire a circuit, write C++ firmware, watch a 3D digital twin run it, then flash a real Astronics Alpha board over USB. One browser tab, nothing to install.
+        <AnimatePresence
+          mode="wait"
+          initial={false}
+          onExitComplete={handleTabTransitionExitComplete}
+        >
+          <motion.div
+            key={activePage}
+            initial={{ opacity: 0, x: navDirection * 18, y: 6 }}
+            animate={{ opacity: 1, x: 0, y: 0 }}
+            exit={{ opacity: 0, x: navDirection * -14, y: -4 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+        {/* 1. HOME + FEATURES */}
+        {activePage === "home" && (
+          <>
+            <section id="top" className="hero-band">
+              <div className="container hero-grid">
+                <div>
+                  <span className="eyebrow-text">BROWSER-NATIVE ELECTRONICS STUDIO</span>
+                  <h1 className="hero-h1">
+                    Design it.<br />
+                    Simulate it.<br />
+                    <span className="hero-h1-accent">Flash it.</span>
+                  </h1>
+                  <p className="hero-desc">
+                    Wire a circuit, write C++ firmware, watch a 3D digital twin run it, then flash a real Astronics Alpha board over USB. One browser tab, nothing to install.
+                  </p>
+
+                  <div className="hero-ctas">
+                    <button type="button" className="ol-btn ol-btn-lg ol-btn-white" onClick={() => onLaunchStudio()}>
+                      Open Studio &rarr;
+                    </button>
+                    <button type="button" className="ol-btn ol-btn-lg ol-btn-ghost" onClick={() => navigateTo("templates")}>
+                      Start from a template
+                    </button>
+                  </div>
+
+                  <div className="hero-stats">
+                    <div className="hero-stat" onClick={() => navigateTo("workspaces")} style={{ cursor: "pointer" }}>
+                      <span className="stat-num">3</span>
+                      <span className="stat-desc">workspaces: Design, Develop, Explore</span>
+                    </div>
+                    <div className="hero-stat" onClick={() => navigateTo("components")} style={{ cursor: "pointer" }}>
+                      <span className="stat-num">SPICE</span>
+                      <span className="stat-desc">simulated hardware component library</span>
+                    </div>
+                    <div className="hero-stat" onClick={() => navigateTo("templates")} style={{ cursor: "pointer" }}>
+                      <span className="stat-num">{STARTERS.length}</span>
+                      <span className="stat-desc">starter circuits to open in one click</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="hero-img-wrap">
+                  <img
+                    src="/images/landing/hero.webp"
+                    className="hero-float-img"
+                    alt="Hexagonal Astronics Alpha board wired to a breadboard with glowing red LED and live waveform trace"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section id="features" className="section-band" style={{ borderBottom: "none" }}>
+              <div className="container">
+                <span className="eyebrow-text">WHAT IS INSIDE</span>
+                <h2 className="section-h2">A complete bench, without the bench.</h2>
+                <div className="features-grid">
+                  {[
+                    { title: "Circuit simulator", desc: "A nodal (MNA) solver resolves voltages and currents, and flags shorts, reversed polarity and overcurrent as you wire.", tag: "DC nodal analysis" },
+                    { title: "AVR C++ IDE", desc: "Edit setup() and loop(), get line-numbered diagnostics, and run on a virtual ATmega328P at 16 MHz.", tag: "ATmega328P" },
+                    { title: "3D digital twin", desc: "Your circuit in WebGL, with the board's onboard LEDs and outputs mirroring the simulation.", tag: "Three.js" },
+                    { title: "Flash real hardware", desc: "Compile with arduino-cli and upload over USB using the STK500v1 protocol. Errors are reported exactly, never hidden.", tag: "Web Serial" },
+                    { title: "Astronia AI", desc: "A Gemini-powered assistant that streams code and explanations into the editor, with a Stop button.", tag: "Streaming" },
+                    { title: "Oscilloscope and plotter", desc: "Pin and net signals recorded from the running simulation. Nothing is drawn unless the circuit produced it.", tag: "Real signals only" },
+                    { title: "Visual node flows", desc: "Build logic as a graph and generate the Arduino sketch from it when you want code.", tag: "Code generator" },
+                    { title: "Projects that stay yours", desc: "Save projects directly to your computer as portable .orbit files or folders via File Explorer, ready to open anytime.", tag: "File Explorer" },
+                    { title: "Guided tour", desc: "A first-run walkthrough of all three workspaces that you can skip or replay from Settings.", tag: "Replayable" },
+                  ].map((f) => (
+                    <article key={f.title} className="feature-cell">
+                      <div>
+                        <h3 className="feature-h3">{f.title}</h3>
+                        <p className="feature-p">{f.desc}</p>
+                      </div>
+                      <span className="feature-tag">{f.tag}</span>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* 2. WORKSPACES (WITH ASTRONICS & ALPHA BOARD) */}
+        {activePage === "workspaces" && (
+          <section id="workspaces" className="section-band" style={{ borderBottom: "none" }}>
+            <div className="container">
+              <span className="eyebrow-text">DESIGN · DEVELOP · EXPLORE · ORBIT IS A PART OF ASTRONICS</span>
+              <h2 className="section-h2">One project, three workspaces.</h2>
+              <p className="section-lead">
+                Built by <strong>Astronics</strong> as a unified studio companion for the <strong>Astronics Alpha</strong> development board. Every change you make in Design, Develop, or Explore stays synchronized so simulated circuits, C++ firmware, and physical silicon match pin for pin.
               </p>
 
-              <div className="hero-ctas">
-                <button type="button" className="ol-btn ol-btn-lg ol-btn-white" onClick={() => onLaunchStudio()}>
-                  Open Studio &rarr;
-                </button>
-                <button type="button" className="ol-btn ol-btn-lg ol-btn-ghost" onClick={() => scrollTo("templates")}>
-                  Start from a template
-                </button>
+              <div className="ws-tablist" role="tablist" aria-label="ORBIT Workspaces">
+                <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "design"} onClick={() => setWsTab("design")}>01 &nbsp;Design</button>
+                <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "develop"} onClick={() => setWsTab("develop")}>02 &nbsp;Develop</button>
+                <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "explore"} onClick={() => setWsTab("explore")}>03 &nbsp;Explore</button>
               </div>
 
-              <p className="hero-hint">
-                Opens a blank canvas. <kbd className="kbd-box">Ctrl</kbd> + <kbd className="kbd-box">1</kbd> from anywhere on this page.
+              {wsTab === "design" && (
+                <div className="ws-panel-inner">
+                  <div>
+                    <h3 className="ws-panel-title">Wire it on a clean canvas.</h3>
+                    <p className="ws-panel-text">
+                      A new project starts empty. Pick a part, drop it on the grid and connect it with orthogonal jumpers.
+                    </p>
+                    <ul className="bullet-list">
+                      <li><span className="bullet-sq" /><span>Astronics Alpha board, 400-point breadboard, sensors, and actuators snapped to a 20 px grid</span></li>
+                      <li><span className="bullet-sq" /><span>Semantic wire colors: red for 5 V, black for GND, distinct colors for signals</span></li>
+                      <li><span className="bullet-sq" /><span>A nodal solver checks the circuit while you build: shorts, reversed polarity and LED burnout are flagged</span></li>
+                    </ul>
+                  </div>
+                  <div className="studio-window">
+                    <div className="studio-titlebar">
+                      <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;blink-led.orbit</div>
+                      <span><span className="live-dot" />Design &nbsp;&middot;&nbsp; <strong style={{ color: "var(--accent)" }}>Run</strong></span>
+                    </div>
+                    <div className="studio-body-grid">
+                      <div className="studio-side">
+                        <div style={{ color: "var(--text-muted)", marginBottom: "10px" }}>PARTS</div>
+                        <div style={{ marginBottom: "6px" }}>~ Resistor</div>
+                        <div style={{ marginBottom: "6px" }}>▷ LED</div>
+                        <div style={{ marginBottom: "6px" }}>⊥ Button</div>
+                        <div style={{ marginBottom: "6px" }}>⏚ Pot</div>
+                        <div>⌖ Servo</div>
+                      </div>
+                      <div className="studio-canvas-mock">
+                        <img
+                          src="/images/landing/topdown.webp"
+                          alt="Hexagonal Astronics Alpha PCB view inside workspace canvas"
+                          draggable={false}
+                          onDragStart={(e) => e.preventDefault()}
+                        />
+                        <span style={{ marginTop: "8px", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)" }}>
+                          Starts blank. This circuit was placed and wired cleanly.
+                        </span>
+                      </div>
+                      <div className="studio-inspector">
+                        <div style={{ color: "var(--text-muted)", marginBottom: "10px" }}>INSPECTOR</div>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Part</span><strong>Resistor</strong></div>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Value</span><span>220 Ω</span></div>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Current</span><span>13.6 mA</span></div>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>LED</span><span style={{ color: "var(--accent)" }}>Lit, safe</span></div>
+                        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Shorts</span><span>None</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {wsTab === "develop" && (
+                <div className="ws-panel-inner">
+                  <div>
+                    <h3 className="ws-panel-title">Write C++ firmware, flash physical silicon.</h3>
+                    <p className="ws-panel-text">
+                      Edit setup() and loop() with line-numbered compiler diagnostics, run the in-browser ATmega328P runtime, or upload verified Intel HEX straight over USB.
+                    </p>
+                    <ul className="bullet-list">
+                      <li><span className="bullet-sq" /><span>Per-board firmware isolation for multi-Alpha circuits (`boardFirmware`)</span></li>
+                      <li><span className="bullet-sq" /><span>Streaming Gemini assistant (`Astronia AI`) with live diff apply and Abort button</span></li>
+                      <li><span className="bullet-sq" /><span>Containerized arduino-cli build + strict STK500v1 128-byte flash readback check</span></li>
+                    </ul>
+                  </div>
+                  <div className="studio-window">
+                    <div className="studio-titlebar">
+                      <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;sketch.ino</div>
+                      <span><span className="live-dot" />ATmega328P @ 16 MHz</span>
+                    </div>
+                    <pre className="code-mock"><code>{`const int LED_PIN = 13;\n\nvoid setup() {\n  Serial.begin(9600);\n  pinMode(LED_PIN, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(LED_PIN, HIGH);\n  Serial.println("D13:HIGH");\n  delay(500);\n  digitalWrite(LED_PIN, LOW);\n  delay(500);\n}`}</code></pre>
+                  </div>
+                </div>
+              )}
+
+              {wsTab === "explore" && (
+                <div className="ws-panel-inner">
+                  <div>
+                    <h3 className="ws-panel-title">Watch the 3D digital twin and real desk hardware match.</h3>
+                    <p className="ws-panel-text">
+                      Run the circuit in Three.js with realistic Verlet wire physics, live LCD/OLED framebuffers and synced hardware telemetry.
+                    </p>
+                    <ul className="bullet-list">
+                      <li><span className="bullet-sq" /><span>Hexagonal Astronics Alpha model with instanced 400-tie breadboard sockets</span></li>
+                      <li><span className="bullet-sq" /><span>Onboard amber L, green PWR and activity status LEDs driven by the simulation</span></li>
+                      <li><span className="bullet-sq" /><span>Real bench jumper layout mirrors pin-for-pin connectivity from 2D Design</span></li>
+                    </ul>
+                  </div>
+                  <div className="studio-window">
+                    <div className="studio-titlebar">
+                      <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;bench-twin.webgl</div>
+                      <span><span className="live-dot" />WebGL 2.0 &middot; 60 FPS</span>
+                    </div>
+                    <div style={{ padding: "12px", background: "#000000" }}>
+                      <img
+                        src="/images/landing/explore.webp"
+                        alt="Isometric 3D render of the hexagonal Astronics Alpha development board"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                        style={{ display: "block", width: "100%", height: "280px", objectFit: "cover", borderRadius: "var(--radius-sm)" }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+              {/* Astronics & Astronics Alpha Board Section inside Workspaces */}
+              <div id="alpha-board" className="alpha-docs-wrap">
+                <div className="alpha-top-grid">
+                  <div>
+                    <span className="eyebrow-text">ASTRONICS ALPHA · HARDWARE ECOSYSTEM</span>
+                    <h3 className="section-h2">The board ORBIT is built around.</h3>
+                    <p className="section-lead">
+                      <strong>ORBIT is a part of Astronics</strong> — engineered natively for the hexagonal <strong>Astronics Alpha</strong> ATmega328P development board. Every workspace maps pin for pin to the hardware on your desk.
+                    </p>
+                    <div className="spec-table-box">
+                      <table className="spec-table">
+                        <tbody>
+                          <tr><th scope="row">MCU</th><td>ATmega328P (DIP-28)</td></tr>
+                          <tr><th scope="row">Clock</th><td>16 MHz</td></tr>
+                          <tr><th scope="row">Logic Level</th><td>5 V</td></tr>
+                          <tr><th scope="row">Input Voltage</th><td>7–12 V on VIN or USB-B</td></tr>
+                          <tr><th scope="row">Flash / SRAM</th><td>32 KB Flash &middot; 2 KB SRAM</td></tr>
+                          <tr><th scope="row">PWM Pins</th><td>3, 5, 6, 9, 10, 11</td></tr>
+                          <tr><th scope="row">Bootloader</th><td>STK500v1 (115200 / 57600 baud)</td></tr>
+                          <tr><th scope="row">Shields</th><td>Standard Arduino Uno shields plug straight on</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="gallery-card">
+                    <div className="gallery-bar">
+                      <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>HARDWARE VIEW</span>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "top"} onClick={() => setAlphaPhoto("top")}>Top PCB</button>
+                        <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "macro"} onClick={() => setAlphaPhoto("macro")}>3/4 Macro</button>
+                        <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "bench"} onClick={() => setAlphaPhoto("bench")}>Bench Test</button>
+                      </div>
+                    </div>
+                    <div className="gallery-viewport">
+                      <img
+                        src={ALPHA_PHOTOS[alphaPhoto].src}
+                        alt={ALPHA_PHOTOS[alphaPhoto].alt}
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alpha Documentation Block */}
+                <div className="alpha-docs-wrap">
+                  <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", marginBottom: "28px" }}>
+                    <span className="eyebrow-text">ASTRONICS ALPHA DOCUMENTATION</span>
+                    <h3 className="section-h2" style={{ marginBottom: "10px" }}>Hardware Pins, Wiring &amp; C++ SDK</h3>
+                    <p className="section-lead" style={{ textAlign: "center" }}>
+                      Comprehensive reference guide for the Astronics Alpha pinout, circuit connection rules, and core embedded functions.
+                    </p>
+                  </div>
+
+                  <div className="alpha-docs-card">
+                    <div className="docs-tablist" role="tablist">
+                      <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "pins"} onClick={() => setActiveDocTab("pins")}>1. Astronics Alpha Pins</button>
+                      <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "wiring"} onClick={() => setActiveDocTab("wiring")}>2. Wiring Logic &amp; Principles</button>
+                      <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "sdk"} onClick={() => setActiveDocTab("sdk")}>3. IDE C++ Functions</button>
+                    </div>
+
+                    <div style={{ padding: "24px" }}>
+                      {activeDocTab === "pins" && (
+                        <div className="pins-doc-grid">
+                          <div>
+                            <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)", marginBottom: "12px" }}>
+                              SELECT A PIN TO INSPECT:
+                            </span>
+                            <div className="pins-btn-grid">
+                              {Object.keys(PIN_DETAILS).map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  className="pin-select-btn"
+                                  aria-pressed={selectedPin === k}
+                                  onClick={() => setSelectedPin(k)}
+                                >
+                                  {k}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="pin-detail-box">
+                            <h4 style={{ margin: "0 0 4px", fontFamily: "var(--font-display)", fontSize: "1.25rem", fontWeight: 700 }}>{currentPinDetail.name}</h4>
+                            <p style={{ margin: "0 0 14px", fontSize: "12.5px", color: "var(--text-muted)" }}>{currentPinDetail.mode}</p>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
+                              <span style={{ padding: "5px 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>
+                                <strong style={{ color: "var(--accent-soft)" }}>Voltage:</strong> {currentPinDetail.voltage}
+                              </span>
+                              <span style={{ padding: "5px 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>
+                                <strong style={{ color: "var(--accent-soft)" }}>Registers:</strong> {currentPinDetail.registers}
+                              </span>
+                            </div>
+                            <p style={{ margin: "0 0 18px", fontSize: "13.5px", lineHeight: 1.6, color: "var(--text-secondary)" }}>{currentPinDetail.desc}</p>
+                            <div style={{ marginBottom: "8px", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)" }}>USAGE EXAMPLE:</div>
+                            <div style={{ position: "relative", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", padding: "14px 16px" }}>
+                              <button
+                                type="button"
+                                onClick={handleCopyPinCode}
+                                style={{ position: "absolute", top: "10px", right: "10px", height: "26px", padding: "0 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontSize: "11px", color: "var(--text-secondary)", cursor: "pointer" }}
+                              >
+                                {copiedCode ? "Copied" : "Copy"}
+                              </button>
+                              <pre style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: "12px", lineHeight: 1.6, color: "#e2e8f0", overflowX: "auto" }}>
+                                <code>{currentPinDetail.example}</code>
+                              </pre>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {activeDocTab === "wiring" && (
+                        <div className="docs-cards-grid">
+                          {[
+                            { t: "Current-Limiting Resistors", d: "Always place a 220 Ω–330 Ω resistor in series with 5 mm LEDs on 5 V digital pins. The MNA solver flags overcurrent and LED burnout immediately.", c: "D13 → [220 Ω] → LED(+) → LED(-) → GND" },
+                            { t: "Pull-Down / Pull-Up Inputs", d: "Mechanical push buttons float when open. Use a 10 kΩ pull-down resistor to GND or enable the internal pull-up with INPUT_PULLUP.", c: "pinMode(2, INPUT_PULLUP); // Active LOW" },
+                            { t: "Common Ground Reference", d: "All breadboard rails, external 9 V supplies, and sensors must share a common GND net with the Astronics Alpha board.", c: "Alpha GND ↔ Breadboard (-) Rail" },
+                            { t: "Power Rail Isolation", d: "Use 5V for standard TTL logic, 3.3V for low-voltage sensors, and 7–12 V only on VIN. Never short 5V directly to GND.", c: "5V Max Draw: 500 mA (USB) · 800 mA (VIN)" },
+                          ].map((r) => (
+                            <div key={r.t} className="doc-rule-card">
+                              <h4 style={{ margin: "0 0 6px", fontFamily: "var(--font-display)", fontSize: "14.5px" }}>{r.t}</h4>
+                              <p style={{ margin: "0 0 10px", fontSize: "13px", lineHeight: 1.55, color: "var(--text-secondary)" }}>{r.d}</p>
+                              <code style={{ display: "block", padding: "8px 10px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--accent-soft)" }}>{r.c}</code>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {activeDocTab === "sdk" && (
+                        <div className="docs-cards-grid">
+                          {[
+                            { t: "Digital I/O", d: "Configure pin direction and drive 0 V / 5 V logic states on D0–D13 or A0–A5.", c: "pinMode(pin, OUTPUT); digitalWrite(pin, HIGH);" },
+                            { t: "PWM & Analog", d: "Read 10-bit ADC values (0–1023) on A0–A5 and output 8-bit PWM (0–255) on pins 3, 5, 6, 9, 10, 11.", c: "analogWrite(9, analogRead(A0) / 4);" },
+                            { t: "Serial Telemetry", d: "Stream debug strings or numeric values to the ORBIT Serial Monitor and Serial Plotter.", c: "Serial.begin(9600); Serial.println(val);" },
+                            { t: "Peripherals & Timing", d: "Control SG90 servos, ultrasonic echo timing with pulseIn(), and I2C OLED/LCD displays via Wire.", c: "servo.attach(9); servo.write(90);" },
+                          ].map((r) => (
+                            <div key={r.t} className="doc-rule-card">
+                              <h4 style={{ margin: "0 0 6px", fontFamily: "var(--font-display)", fontSize: "14.5px" }}>{r.t}</h4>
+                              <p style={{ margin: "0 0 10px", fontSize: "13px", lineHeight: 1.55, color: "var(--text-secondary)" }}>{r.d}</p>
+                              <code style={{ display: "block", padding: "8px 10px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--accent-soft)" }}>{r.c}</code>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Five-step workflow inside Workspaces */}
+              <div className="alpha-docs-wrap">
+                <span className="eyebrow-text">FROM IDEA TO SILICON</span>
+                <h3 className="section-h2">Five steps, one tab.</h3>
+                <div className="steps-strip">
+                  {[
+                    { num: "01", title: "Place", desc: "Drop the Alpha board, a breadboard and parts onto an empty canvas." },
+                    { num: "02", title: "Wire", desc: "Connect pins with orthogonal jumpers that the solver validates live." },
+                    { num: "03", title: "Code", desc: "Write AVR C++, ask Astronia AI, or build logic with visual node flows." },
+                    { num: "04", title: "Simulate", desc: "Run the firmware on a virtual ATmega328P and see it in 2D and 3D." },
+                    { num: "05", title: "Flash", desc: "Compile, then upload to a real board over USB with Web Serial." },
+                  ].map((st) => (
+                    <article key={st.num} className="step-card">
+                      <span className="step-num">{st.num}</span>
+                      <h4 className="step-h3">{st.title}</h4>
+                      <p className="step-p">{st.desc}</p>
+                    </article>
+                  ))}
+                </div>
+                <p className="strip-note">Flashing uses the Web Serial API, which is available in Chrome, Edge and other Chromium browsers.</p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 3. COMPONENT LIBRARY — PRESERVED SCATTERED MECHANISM & POPPING ANIMATION */}
+        {activePage === "components" && (
+          <section className="section-band" id="component-lab" style={{ borderBottom: "none" }}>
+            <div className="container" style={{ textAlign: "center" }}>
+              <h2 className="section-h2">Component Library</h2>
+              <p className="section-lead" style={{ margin: "0 auto" }}>
+                Authentic schematic symbols for microcontrollers, sensors, actuators,
+                displays, and passives. Hover over any symbol to identify the component.
               </p>
 
-              <div className="hero-stats">
-                <div className="hero-stat">
-                  <span className="stat-num">3</span>
-                  <span className="stat-desc">workspaces: Design, Develop, Explore</span>
-                </div>
-                <div className="hero-stat">
-                  <span className="stat-num">{COMPONENTS.length}</span>
-                  <span className="stat-desc">parts in the component library</span>
-                </div>
-                <div className="hero-stat">
-                  <span className="stat-num">{STARTERS.length}</span>
-                  <span className="stat-desc">starter circuits to open in one click</span>
-                </div>
+              <div className="comp-filter-bar">
+                {[
+                  { id: "all", label: "All Components" },
+                  { id: "mcu", label: "MCUs & Prototyping" },
+                  { id: "sensors", label: "Sensors" },
+                  { id: "actuators", label: "Actuators" },
+                  { id: "displays", label: "Displays" },
+                  { id: "io", label: "Inputs & Controls" },
+                  { id: "passives", label: "Passives & Power" },
+                ].map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`comp-filter-btn ${selectedCompCategory === cat.id ? "active" : ""}`}
+                    onClick={() => setSelectedCompCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="hero-img-wrap">
-              <img
-                src="/images/landing/hero.webp"
-                className="hero-float-img"
-                alt="Hexagonal Astronics Alpha board wired to a breadboard with glowing red LED and live waveform trace"
-              />
+            <div className="comp-scatter-wrapper">
+              <div className="comp-scatter-area">
+                {filteredComponents.map((comp, idx) => {
+                  const offset = SCATTER_OFFSETS[idx % SCATTER_OFFSETS.length] ?? { x: 0, y: 0, r: 0 };
+                  const isHovered = hoveredCompId === comp.id;
+                  return (
+                    <div
+                      key={comp.id}
+                      className="comp-scatter-item"
+                      style={{
+                        transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
+                      }}
+                      onMouseEnter={() => setHoveredCompId(comp.id)}
+                      onMouseLeave={() => setHoveredCompId(null)}
+                      tabIndex={0}
+                      onFocus={() => setHoveredCompId(comp.id)}
+                      onBlur={() => setHoveredCompId(null)}
+                      aria-label={comp.name}
+                    >
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.85 }}
+                        whileInView={{ opacity: 1, scale: 1 }}
+                        viewport={{ once: true, margin: "-20px" }}
+                        animate={{
+                          x: isHovered ? -offset.x : 0,
+                          y: isHovered ? -10 - offset.y : 0,
+                          rotate: isHovered ? 0 : offset.r,
+                          scale: isHovered ? 1.25 : 1,
+                        }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 380,
+                          damping: 24,
+                          delay: isHovered ? 0 : (idx % 6) * 0.03,
+                        }}
+                        className="comp-scatter-inner"
+                      >
+                        <div className="comp-symbol-icon">
+                          {renderComponentSymbol(comp.id)}
+                        </div>
+
+                        <AnimatePresence>
+                          {isHovered && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 6, scale: 0.9 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: 4, scale: 0.92 }}
+                              transition={{ duration: 0.16, ease: "easeOut" }}
+                              className="comp-name-tooltip"
+                            >
+                              {comp.name}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </motion.div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* 2. WORKSPACES */}
-        <section id="workspaces" className="section-band">
-          <div className="container">
-            <span className="eyebrow-text">DESIGN · DEVELOP · EXPLORE</span>
-            <h2 className="section-h2">One project, three workspaces.</h2>
-            <p className="section-lead">
-              Every change you make in one workspace shows up in the others, so the circuit you drew, the code you wrote and the 3D twin you watch are always the same project.
-            </p>
-
-            <div className="ws-tablist" role="tablist" aria-label="ORBIT Workspaces">
-              <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "design"} onClick={() => setWsTab("design")}>01 &nbsp;Design</button>
-              <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "develop"} onClick={() => setWsTab("develop")}>02 &nbsp;Develop</button>
-              <button type="button" role="tab" className="ws-tab" aria-selected={wsTab === "explore"} onClick={() => setWsTab("explore")}>03 &nbsp;Explore</button>
-            </div>
-
-            {wsTab === "design" && (
-              <div className="ws-panel-inner">
-                <div>
-                  <h3 className="ws-panel-title">Wire it on a clean canvas.</h3>
-                  <p className="ws-panel-text">
-                    A new project starts empty. Pick a part, drop it on the grid and connect it with orthogonal jumpers.
-                  </p>
-                  <ul className="bullet-list">
-                    <li><span className="bullet-sq" /><span>Alpha board, 400-point breadboard and 21 more parts, snapped to a 20 px grid</span></li>
-                    <li><span className="bullet-sq" /><span>Semantic wire colors: red for 5 V, black for GND, distinct colors for signals</span></li>
-                    <li><span className="bullet-sq" /><span>A nodal solver checks the circuit while you build: shorts, reversed polarity and LED burnout are flagged</span></li>
-                  </ul>
+        {/* 4. TEMPLATES (CIRCUIT STARTERS & FILE EXPLORER) */}
+        {activePage === "templates" && (
+          <>
+            <section id="templates" className="section-band">
+              <div className="container">
+                <span className="eyebrow-text">CIRCUIT STARTERS</span>
+                <h2 className="section-h2">Start from a circuit that already works.</h2>
+                <p className="section-lead">
+                  Pick a starter and the canvas, wiring and firmware load together, ready to run in 2D and 3D.
+                </p>
+                <div className="starters-grid">
+                  {STARTERS.map((s) => (
+                    <article key={s.id} className="starter-card">
+                      <div className="starter-diagram">
+                        {renderComponentSymbol(s.icons[0])}
+                        <span className="starter-wire" aria-hidden="true" />
+                        {renderComponentSymbol(s.icons[1])}
+                        <span className="starter-wire" aria-hidden="true" />
+                        {renderComponentSymbol(s.icons[2])}
+                      </div>
+                      <div className="starter-meta">
+                        <span style={{ display: "inline-flex", alignItems: "center", color: "var(--text-secondary)" }}>
+                          <span className="pips-row">
+                            <span className="pip-sq on" />
+                            <span className={`pip-sq ${s.pips >= 2 ? "on" : ""}`} />
+                            <span className="pip-sq" />
+                          </span>
+                          {s.level}
+                        </span>
+                        <span>{s.parts}</span>
+                      </div>
+                      <div>
+                        <h3 className="starter-h3">{s.title}</h3>
+                        <p className="starter-desc">{s.desc}</p>
+                      </div>
+                      <button type="button" className="ol-btn starter-btn" onClick={() => onLoadTemplate(s.templateId)}>
+                        Open in Studio &rarr;
+                      </button>
+                    </article>
+                  ))}
                 </div>
-                <div className="studio-window">
-                  <div className="studio-titlebar">
-                    <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;blink-led.orbit</div>
-                    <span><span className="live-dot" />Design &nbsp;&middot;&nbsp; <strong style={{ color: "var(--accent)" }}>Run</strong></span>
-                  </div>
-                  <div className="studio-body-grid">
-                    <div className="studio-side">
-                      <div style={{ color: "var(--text-muted)", marginBottom: "10px" }}>PARTS</div>
-                      <div style={{ marginBottom: "6px" }}>~ Resistor</div>
-                      <div style={{ marginBottom: "6px" }}>▷ LED</div>
-                      <div style={{ marginBottom: "6px" }}>⊥ Button</div>
-                      <div style={{ marginBottom: "6px" }}>⏚ Pot</div>
-                      <div>⌖ Servo</div>
+              </div>
+            </section>
+
+            {/* OPEN & SAVE VIA FILE EXPLORER */}
+            <section id="file-explorer" className="section-band" style={{ borderBottom: "none" }}>
+              <div className="container recents-grid">
+                <div>
+                  <span className="eyebrow-text">FILE EXPLORER WORKFLOW</span>
+                  <h2 className="section-h2">Your projects live on your computer.</h2>
+                  <p className="section-lead">
+                    Save circuits, firmware sketches, and 3D workspace configurations straight to your local File Explorer as portable <code>.orbit</code> files or project folders — and reopen any saved build whenever you need it.
+                  </p>
+                </div>
+                <div className="recents-card">
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "20px" }}>
+                    <div>
+                      <p style={{ margin: "0 0 8px", fontSize: "15px", fontWeight: 600 }}>Open a saved .orbit project</p>
+                      <p style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: "12px", color: "var(--text-muted)" }}>
+                        Select any .orbit, .astronia, or .json project file from File Explorer.
+                      </p>
                     </div>
-                    <div className="studio-canvas-mock">
-                      <img src="/images/landing/topdown.webp" alt="Hexagonal Astronics Alpha PCB view inside workspace canvas" />
-                      <span style={{ marginTop: "8px", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)" }}>
-                        Starts blank. This circuit was placed and wired cleanly.
-                      </span>
-                    </div>
-                    <div className="studio-inspector">
-                      <div style={{ color: "var(--text-muted)", marginBottom: "10px" }}>INSPECTOR</div>
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Part</span><strong>Resistor</strong></div>
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Value</span><span>220 Ω</span></div>
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>Current</span><span>13.6 mA</span></div>
-                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}><span>LED</span><span style={{ color: "var(--accent)" }}>Lit, safe</span></div>
-                      <div style={{ display: "flex", justifyContent: "space-between" }}><span>Shorts</span><span>None</span></div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+                      <button
+                        type="button"
+                        className="ol-btn ol-btn-lg ol-btn-white"
+                        onClick={() => (onOpenFromFileExplorer ? onOpenFromFileExplorer() : onLaunchStudio())}
+                      >
+                        Open from File Explorer &rarr;
+                      </button>
+                      <button type="button" className="ol-btn ol-btn-lg ol-btn-ghost" onClick={() => onLaunchStudio()}>
+                        Blank Canvas
+                      </button>
                     </div>
                   </div>
                 </div>
               </div>
-            )}
+            </section>
+          </>
+        )}
 
-            {wsTab === "develop" && (
-              <div className="ws-panel-inner">
-                <div>
-                  <h3 className="ws-panel-title">Write C++ firmware, flash physical silicon.</h3>
-                  <p className="ws-panel-text">
-                    Edit setup() and loop() with line-numbered compiler diagnostics, run the in-browser ATmega328P runtime, or upload verified Intel HEX straight over USB.
+        {/* 5. ABOUT ORBIT & ASTRONICS.NET + COMMUNITY + FAQ */}
+        {activePage === "about" && (
+          <section id="about" className="section-band" style={{ borderBottom: "none" }}>
+            <div className="container">
+              <div className="about-editorial-hero">
+                <header className="about-editorial-header">
+                  <h2 className="about-editorial-h1">About ORBIT</h2>
+                  <p className="about-editorial-sub">
+                    Building the official circuit simulation and firmware workbench as a part of astronics.net.
                   </p>
-                  <ul className="bullet-list">
-                    <li><span className="bullet-sq" /><span>Per-board firmware isolation for multi-Alpha circuits (`boardFirmware`)</span></li>
-                    <li><span className="bullet-sq" /><span>Streaming Gemini assistant (`Astronia AI`) with live diff apply and Abort button</span></li>
-                    <li><span className="bullet-sq" /><span>Containerized arduino-cli build + strict STK500v1 128-byte flash readback check</span></li>
-                  </ul>
+                </header>
+
+                <p className="about-editorial-intro">
+                  ORBIT is the unified browser prototyping platform created as a part of astronics.net to empower students, makers, and embedded engineers to design circuits, test AVR C++ firmware, and validate hardware behavior before touching a soldering iron.
+                </p>
+
+                <div className="about-editorial-block">
+                  <h3>Simulation That Matches Silicon</h3>
+                  <p>
+                    Every virtual bench combines a real MNA nodal electrical solver with an ATmega328P runtime at 16&nbsp;MHz and a 3D Three.js digital twin. Short circuits, reversed polarity, PWM waveforms, and pin states stay synchronized pin-for-pin across Design, Develop, and Explore.
+                  </p>
                 </div>
-                <div className="studio-window">
-                  <div className="studio-titlebar">
-                    <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;sketch.ino</div>
-                    <span><span className="live-dot" />ATmega328P @ 16 MHz</span>
+
+                <div className="about-editorial-block">
+                  <h3>Local-First on Your Computer</h3>
+                  <p>
+                    Your circuits, breadboard layouts, and sketches stay strictly in your hands. Export and reopen complete builds directly through your operating system&apos;s File Explorer as portable <code>.orbit</code> files or workspace folders — with zero installations or accounts required.
+                  </p>
+                </div>
+
+                <div className="about-editorial-block">
+                  <h3>A Part of astronics.net</h3>
+                  <p>
+                    Built alongside the Astronics Alpha hardware ecosystem in Pune, Maharashtra, ORBIT compiles verified AVR Intel HEX and flashes physical microcontroller boards directly over USB via Web Serial.
+                  </p>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "18px", marginTop: "2px" }}>
+                    <button
+                      type="button"
+                      className="about-editorial-link"
+                      onClick={() => onLaunchStudio()}
+                    >
+                      Launch ORBIT Studio &#8599;
+                    </button>
+                    <a
+                      href={ASTRONICS_SITE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="about-editorial-link"
+                    >
+                      Visit astronics.net &#8599;
+                    </a>
                   </div>
-                  <pre className="code-mock"><code>{`const int LED_PIN = 13;\n\nvoid setup() {\n  Serial.begin(9600);\n  pinMode(LED_PIN, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(LED_PIN, HIGH);\n  Serial.println("D13:HIGH");\n  delay(500);\n  digitalWrite(LED_PIN, LOW);\n  delay(500);\n}`}</code></pre>
                 </div>
               </div>
-            )}
 
-            {wsTab === "explore" && (
-              <div className="ws-panel-inner">
-                <div>
-                  <h3 className="ws-panel-title">Watch the 3D digital twin and real desk hardware match.</h3>
-                  <p className="ws-panel-text">
-                    Run the circuit in Three.js with realistic Verlet wire physics, live LCD/OLED framebuffers and synced hardware telemetry.
-                  </p>
-                  <ul className="bullet-list">
-                    <li><span className="bullet-sq" /><span>Hexagonal Astronics Alpha model with instanced 400-tie breadboard sockets</span></li>
-                    <li><span className="bullet-sq" /><span>Onboard amber L, green PWR and activity status LEDs driven by the simulation</span></li>
-                    <li><span className="bullet-sq" /><span>Real bench jumper layout mirrors pin-for-pin connectivity from 2D Design</span></li>
-                  </ul>
-                </div>
-                <div className="studio-window">
-                  <div className="studio-titlebar">
-                    <div className="win-dots"><span className="win-sq" /><span className="win-sq" /><span className="win-sq" /> &nbsp;bench-twin.webgl</div>
-                    <span><span className="live-dot" />WebGL 2.0 &middot; 60 FPS</span>
+              <div className="about-community-wrap">
+                <div className="community-grid">
+                  <div>
+                    <span className="eyebrow-text">ASTRONICS HARDWARE COMMUNITY</span>
+                    <h2 className="section-h2">Share builds, inspect pinouts, teach live.</h2>
+                    <p className="section-lead">
+                      Save circuits directly to your computer via File Explorer and keep everything aligned across Design, Develop and Explore with zero installs required.
+                    </p>
+                    <div style={{ marginTop: "24px", display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                      <button type="button" className="ol-btn ol-btn-lg ol-btn-white" onClick={() => onLaunchStudio()}>Open Studio &rarr;</button>
+                      <button type="button" className="ol-btn ol-btn-lg ol-btn-ghost" onClick={() => navigateTo("workspaces", "alpha-board")}>Inspect Pinout</button>
+                    </div>
                   </div>
-                  <div style={{ padding: "12px", background: "#000000" }}>
+                  <div className="community-card-img">
                     <img
-                      src="/images/landing/explore.webp"
-                      alt="Isometric 3D render of the hexagonal Astronics Alpha development board"
-                      style={{ display: "block", width: "100%", height: "280px", objectFit: "cover", borderRadius: "var(--radius-sm)" }}
+                      src="/images/landing/community.webp"
+                      alt="ORBIT by Astronics — Design, Develop, Explore workflow card"
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
                     />
                   </div>
                 </div>
               </div>
+
+              <div id="faq" className="about-faq-wrap">
+                <span className="eyebrow-text">FAQ</span>
+                <h3 className="section-h2">Frequently Asked Questions</h3>
+                <div className="faq-list">
+                  <details className="faq-item">
+                    <summary>How are ORBIT and astronics.net connected?</summary>
+                    <div className="faq-answer">ORBIT is the official prototyping software platform developed as a part of astronics.net. Every virtual board, pinout, and 3D digital twin inside ORBIT is calibrated pin-for-pin to physical Astronics Alpha hardware and starter kits.</div>
+                  </details>
+                  <details className="faq-item">
+                    <summary>Does ORBIT flash physical Astronics Alpha boards straight from the browser?</summary>
+                    <div className="faq-answer">Yes. Chromium browsers (Chrome, Edge, Brave, Opera) connect directly over Web Serial using strict STK500v1 framing, DTR/RTS auto-reset, ATmega328P signature verification (<code>0x1E 0x95 0x0F</code>), and full 128-byte flash readback checks.</div>
+                  </details>
+                  <details className="faq-item">
+                    <summary>Why does every new workspace start empty?</summary>
+                    <div className="faq-answer">Blank launches ensure you never inherit stale wiring or phantom pin states from another sketch. Pick one of the verified starter circuits or open a saved <code>.orbit</code> file from your File Explorer whenever you want to resume a build.</div>
+                  </details>
+                  <details className="faq-item">
+                    <summary>Do the Oscilloscope and Serial Plotter ever draw fake demo waves?</summary>
+                    <div className="faq-answer">No. Traces render strictly from real pin/net samples and parsed Serial telemetry produced by the running ATmega328P simulation loop.</div>
+                  </details>
+                  <details className="faq-item">
+                    <summary>How do I save and reopen my projects?</summary>
+                    <div className="faq-answer">Press <code>Ctrl+S</code> or click Save in the studio to save your <code>.orbit</code> project file or folder directly to your computer&apos;s File Explorer. You can reopen any saved build anytime from Templates or the Studio File menu with zero accounts required.</div>
+                  </details>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* Bottom Footer — Matching Astronics Black Footer Layout */}
+      <footer className="orbit-footer" aria-label="ORBIT Footer">
+        <div className="container">
+          <div className="orbit-footer-grid">
+            <div>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "9px", marginBottom: "14px", color: "#ffffff", fontFamily: "var(--font-display)", fontWeight: 700, fontSize: "15px", letterSpacing: "0.08em" }}>
+                <OrbitBrandMark size={20} accentColor="#f97316" />
+                <span>ORBIT</span>
+              </div>
+              <p style={{ margin: 0, maxWidth: "34ch", fontSize: "13px", lineHeight: 1.65, color: "var(--text-secondary)" }}>
+                A part of Astronics. Browser-native electronics studio for circuit simulation, AVR C++ firmware, and 3D digital twins built for engineers, students, and makers.
+              </p>
+            </div>
+
+            <div>
+              <h3 className="orbit-footer-heading">SHOP</h3>
+              <ul className="orbit-footer-links">
+                <li>
+                  <a href={ASTRONICS_SHOP_URL} target="_blank" rel="noopener noreferrer" className="orbit-footer-link">
+                    Microcontrollers
+                  </a>
+                </li>
+                <li>
+                  <a href={ASTRONICS_SHOP_URL} target="_blank" rel="noopener noreferrer" className="orbit-footer-link">
+                    STEM Starter Kits
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="orbit-footer-heading">COMPANY</h3>
+              <ul className="orbit-footer-links">
+                <li>
+                  <button type="button" className="orbit-footer-link" onClick={() => navigateTo("about")}>
+                    About Us
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="orbit-footer-link" onClick={() => setInfoModal("support")}>
+                    Contact Support
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="orbit-footer-link" onClick={() => navigateTo("about", "faq")}>
+                    Frequently Asked Questions
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="orbit-footer-heading">LEGAL</h3>
+              <ul className="orbit-footer-links">
+                <li>
+                  <button type="button" className="orbit-footer-link" onClick={() => setInfoModal("privacy")}>
+                    Privacy Policy
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="orbit-footer-link" onClick={() => setInfoModal("terms")}>
+                    Terms &amp; Conditions
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="orbit-footer-bottom">
+            <span>&copy; 2026 ORBIT by Astronics Technologies. All rights reserved. Made in India.</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>ORBIT IS A PART OF ASTRONICS</span>
+          </div>
+        </div>
+      </footer>
+
+      {/* Legal & Support Dialog */}
+      {infoModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            infoModal === "privacy"
+              ? "ORBIT Privacy Policy"
+              : infoModal === "terms"
+                ? "ORBIT Terms and Conditions"
+                : "Contact ORBIT Support"
+          }
+          onClick={() => setInfoModal(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 210,
+            background: "rgba(0, 0, 0, 0.78)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "20px",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(640px, 100%)",
+              maxHeight: "82vh",
+              overflowY: "auto",
+              background: "#0a0a0a",
+              border: "1px solid var(--border-strong)",
+              borderRadius: "var(--radius-md)",
+              padding: "26px 28px",
+              color: "var(--text-primary)",
+              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.85)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", paddingBottom: "14px", borderBottom: "1px solid var(--border-subtle)", marginBottom: "18px" }}>
+              <div>
+                <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10.5px", letterSpacing: "0.12em", color: "var(--accent)", textTransform: "uppercase", marginBottom: "4px" }}>
+                  ORBIT · ASTRONICS
+                </span>
+                <h3 style={{ margin: 0, fontFamily: "var(--font-display)", fontSize: "1.3rem", fontWeight: 700 }}>
+                  {infoModal === "privacy"
+                    ? "Privacy Policy"
+                    : infoModal === "terms"
+                      ? "Terms & Conditions"
+                      : "Contact Support"}
+                </h3>
+              </div>
+              <button type="button" className="kbd-box" onClick={() => setInfoModal(null)} style={{ cursor: "pointer", padding: "5px 10px" }}>
+                ESC
+              </button>
+            </div>
+
+            {infoModal === "privacy" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px", fontSize: "13.5px", lineHeight: 1.65, color: "var(--text-secondary)" }}>
+                <p style={{ margin: 0 }}>
+                  <strong>1. File Explorer Storage:</strong> Circuits, breadboard wiring, custom component properties, and AVR sketches created in ORBIT are saved directly to your computer as <code>.orbit</code> files or folders via your operating system&apos;s File Explorer. ORBIT never stores your workspace files in external servers.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>2. Zero Account Requirement:</strong> You can design, simulate, and flash physical Astronics Alpha hardware directly on your computer without creating an account or profile.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>3. Astronia AI &amp; Hardware Access:</strong> Prompts sent to Astronia AI are transmitted only when you invoke the assistant using your configured Gemini API key. USB serial ports accessed via Web Serial run strictly inside your local session and require your explicit permission per device.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>4. Private Compilation &amp; Simulation:</strong> Circuit solving and AVR emulation execute inside your active workspace session so your designs stay private on your machine.
+                </p>
+              </div>
+            )}
+
+            {infoModal === "terms" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px", fontSize: "13.5px", lineHeight: 1.65, color: "var(--text-secondary)" }}>
+                <p style={{ margin: 0 }}>
+                  <strong>1. Platform Ownership:</strong> ORBIT is a software platform operated as a part of Astronics Technologies. You retain full ownership and intellectual property rights over all original circuits and firmware sketches saved in your <code>.orbit</code> files.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>2. Simulation &amp; Hardware Safety:</strong> While ORBIT&apos;s MNA nodal solver flags shorts, overcurrent, and reversed polarity in software simulation, electrical verification before connecting physical power rails, LiPo packs, motors, or Astronics Alpha boards remains the responsibility of the user.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>3. Acceptable Use:</strong> Users may not attempt to bypass security controls or redistribute proprietary ORBIT platform assets as a competing service.
+                </p>
+                <p style={{ margin: 0 }}>
+                  <strong>4. Updates &amp; Availability:</strong> Features across Design, Develop, and Explore workspaces are provided for educational, prototyping, and engineering workflows and may evolve alongside Astronics hardware releases.
+                </p>
+              </div>
+            )}
+
+            {infoModal === "support" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px", fontSize: "13.5px", lineHeight: 1.65, color: "var(--text-secondary)" }}>
+                <p style={{ margin: 0 }}>
+                  Need help with <strong>ORBIT</strong>, Web Serial drivers, or your <strong>Astronics Alpha</strong> hardware kit?
+                </p>
+                <div style={{ padding: "14px 16px", background: "#111111", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", fontFamily: "var(--font-mono)", fontSize: "12px", color: "var(--text-primary)" }}>
+                  <div>Email: support@astronics.in</div>
+                  <div style={{ marginTop: "6px", color: "var(--text-secondary)" }}>Hardware &amp; Kits: Astronics Technologies (India)</div>
+                </div>
+                <div>
+                  <a href={ASTRONICS_SHOP_URL} target="_blank" rel="noopener noreferrer" className="ol-btn ol-btn-white">
+                    Visit Astronics Shop &rarr;
+                  </a>
+                </div>
+              </div>
             )}
           </div>
-        </section>
-
-        {/* 3. FIVE STEPS */}
-        <section className="section-band">
-          <div className="container">
-            <span className="eyebrow-text">FROM IDEA TO SILICON</span>
-            <h2 className="section-h2">Five steps, one tab.</h2>
-            <div className="steps-strip">
-              {[
-                { num: "01", title: "Place", desc: "Drop the Alpha board, a breadboard and parts onto an empty canvas." },
-                { num: "02", title: "Wire", desc: "Connect pins with orthogonal jumpers that the solver validates live." },
-                { num: "03", title: "Code", desc: "Write AVR C++, ask Astronia AI, or build logic with visual node flows." },
-                { num: "04", title: "Simulate", desc: "Run the firmware on a virtual ATmega328P and see it in 2D and 3D." },
-                { num: "05", title: "Flash", desc: "Compile, then upload to a real board over USB with Web Serial." },
-              ].map((st) => (
-                <article key={st.num} className="step-card">
-                  <span className="step-num">{st.num}</span>
-                  <h3 className="step-h3">{st.title}</h3>
-                  <p className="step-p">{st.desc}</p>
-                </article>
-              ))}
-            </div>
-            <p className="strip-note">Flashing uses the Web Serial API, which is available in Chrome, Edge and other Chromium browsers.</p>
-          </div>
-        </section>
-
-        {/* 4. COMPONENT LIBRARY — PRESERVED SCATTERED MECHANISM & POPPING ANIMATION */}
-        <section className="section-band" id="component-lab">
-          <div className="container" style={{ textAlign: "center" }}>
-            <h2 className="section-h2">Component Library</h2>
-            <p className="section-lead" style={{ margin: "0 auto" }}>
-              Authentic schematic symbols for microcontrollers, sensors, actuators,
-              displays, and passives. Hover over any symbol to identify the component.
-            </p>
-
-            <div className="comp-filter-bar">
-              {[
-                { id: "all", label: "All Components" },
-                { id: "mcu", label: "MCUs & Prototyping" },
-                { id: "sensors", label: "Sensors" },
-                { id: "actuators", label: "Actuators" },
-                { id: "displays", label: "Displays" },
-                { id: "io", label: "Inputs & Controls" },
-                { id: "passives", label: "Passives & Power" },
-              ].map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  className={`comp-filter-btn ${selectedCompCategory === cat.id ? "active" : ""}`}
-                  onClick={() => setSelectedCompCategory(cat.id)}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="comp-scatter-wrapper">
-            <div className="comp-scatter-area">
-              {filteredComponents.map((comp, idx) => {
-                const offset = SCATTER_OFFSETS[idx % SCATTER_OFFSETS.length] ?? { x: 0, y: 0, r: 0 };
-                const isHovered = hoveredCompId === comp.id;
-                return (
-                  <div
-                    key={comp.id}
-                    className="comp-scatter-item"
-                    style={{
-                      transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
-                    }}
-                    onMouseEnter={() => setHoveredCompId(comp.id)}
-                    onMouseLeave={() => setHoveredCompId(null)}
-                    tabIndex={0}
-                    onFocus={() => setHoveredCompId(comp.id)}
-                    onBlur={() => setHoveredCompId(null)}
-                    aria-label={comp.name}
-                  >
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.85 }}
-                      whileInView={{ opacity: 1, scale: 1 }}
-                      viewport={{ once: true, margin: "-20px" }}
-                      animate={{
-                        x: isHovered ? -offset.x : 0,
-                        y: isHovered ? -10 - offset.y : 0,
-                        rotate: isHovered ? 0 : offset.r,
-                        scale: isHovered ? 1.25 : 1,
-                      }}
-                      transition={{
-                        type: "spring",
-                        stiffness: 380,
-                        damping: 24,
-                        delay: isHovered ? 0 : (idx % 6) * 0.03,
-                      }}
-                      className="comp-scatter-inner"
-                    >
-                      <div className="comp-symbol-icon">
-                        {renderComponentSymbol(comp.id)}
-                      </div>
-
-                      <AnimatePresence>
-                        {isHovered && (
-                          <motion.div
-                            initial={{ opacity: 0, y: 6, scale: 0.9 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 4, scale: 0.92 }}
-                            transition={{ duration: 0.16, ease: "easeOut" }}
-                            className="comp-name-tooltip"
-                          >
-                            {comp.name}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* 5. WHAT IS INSIDE */}
-        <section id="features" className="section-band">
-          <div className="container">
-            <span className="eyebrow-text">WHAT IS INSIDE</span>
-            <h2 className="section-h2">A complete bench, without the bench.</h2>
-            <div className="features-grid">
-              {[
-                { title: "Circuit simulator", desc: "A nodal (MNA) solver resolves voltages and currents, and flags shorts, reversed polarity and overcurrent as you wire.", tag: "DC nodal analysis" },
-                { title: "AVR C++ IDE", desc: "Edit setup() and loop(), get line-numbered diagnostics, and run on a virtual ATmega328P at 16 MHz.", tag: "ATmega328P" },
-                { title: "3D digital twin", desc: "Your circuit in WebGL, with the board's onboard LEDs and outputs mirroring the simulation.", tag: "Three.js" },
-                { title: "Flash real hardware", desc: "Compile with arduino-cli and upload over USB using the STK500v1 protocol. Errors are reported exactly, never hidden.", tag: "Web Serial" },
-                { title: "Astronia AI", desc: "A Gemini-powered assistant that streams code and explanations into the editor, with a Stop button.", tag: "Streaming" },
-                { title: "Oscilloscope and plotter", desc: "Pin and net signals recorded from the running simulation. Nothing is drawn unless the circuit produced it.", tag: "Real signals only" },
-                { title: "Visual node flows", desc: "Build logic as a graph and generate the Arduino sketch from it when you want code.", tag: "Code generator" },
-                { title: "Projects that stay yours", desc: "Autosave in your browser, optional cloud sync when you sign in, and share builds to the Astronics showcase.", tag: "Local + cloud" },
-                { title: "Guided tour", desc: "A first-run walkthrough of all three workspaces that you can skip or replay from Settings.", tag: "Replayable" },
-              ].map((f) => (
-                <article key={f.title} className="feature-cell">
-                  <div>
-                    <h3 className="feature-h3">{f.title}</h3>
-                    <p className="feature-p">{f.desc}</p>
-                  </div>
-                  <span className="feature-tag">{f.tag}</span>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* 6. CIRCUIT STARTERS (4-COL) */}
-        <section id="templates" className="section-band">
-          <div className="container">
-            <span className="eyebrow-text">CIRCUIT STARTERS</span>
-            <h2 className="section-h2">Start from a circuit that already works.</h2>
-            <p className="section-lead">
-              Pick a starter and the canvas, wiring and firmware load together, ready to run in 2D and 3D.
-            </p>
-            <div className="starters-grid">
-              {STARTERS.map((s) => (
-                <article key={s.id} className="starter-card">
-                  <div className="starter-diagram">
-                    {renderComponentSymbol(s.icons[0])}
-                    <span className="starter-wire" aria-hidden="true" />
-                    {renderComponentSymbol(s.icons[1])}
-                    <span className="starter-wire" aria-hidden="true" />
-                    {renderComponentSymbol(s.icons[2])}
-                  </div>
-                  <div className="starter-meta">
-                    <span style={{ display: "inline-flex", alignItems: "center", color: "var(--text-secondary)" }}>
-                      <span className="pips-row">
-                        <span className="pip-sq on" />
-                        <span className={`pip-sq ${s.pips >= 2 ? "on" : ""}`} />
-                        <span className="pip-sq" />
-                      </span>
-                      {s.level}
-                    </span>
-                    <span>{s.parts}</span>
-                  </div>
-                  <div>
-                    <h3 className="starter-h3">{s.title}</h3>
-                    <p className="starter-desc">{s.desc}</p>
-                  </div>
-                  <button type="button" className="ol-btn starter-btn" onClick={() => onLoadTemplate(s.templateId)}>
-                    Open in Studio &rarr;
-                  </button>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* 7. YOUR RECENTS */}
-        <section id="your-recents" className="section-band">
-          <div className="container recents-grid">
-            <div>
-              <span className="eyebrow-text">YOUR RECENTS</span>
-              <h2 className="section-h2">Pick up where you left off.</h2>
-              <p className="section-lead">
-                New projects always start blank. Saved projects open only when you choose them here, so you never land in an old circuit by accident.
-              </p>
-            </div>
-            <div className="recents-card">
-              {savedProjects.length > 0 ? (
-                <div className="saved-list">
-                  {savedProjects.slice(0, 6).map((proj) => (
-                    <div
-                      key={proj.id}
-                      className="saved-item"
-                      onClick={() => (onLoadSavedProject ? onLoadSavedProject(proj) : onLaunchStudio())}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {proj.name}
-                        </div>
-                        <div style={{ fontSize: "11px", fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>
-                          {proj.components.length} parts &middot; {proj.connections.length} wires
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="ol-btn ol-btn-ghost"
-                        style={{ height: "26px", padding: "0 8px", fontSize: "11px" }}
-                        onClick={(e) => handleDeleteSavedProject(proj.id, e)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "20px" }}>
-                  <div>
-                    <p style={{ margin: "0 0 8px", fontSize: "14px", fontWeight: 600 }}>No saved projects yet</p>
-                    <p style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: "12px", color: "var(--text-muted)" }}>Your last six projects appear here.</p>
-                  </div>
-                  <button type="button" className="ol-btn ol-btn-lg ol-btn-white" onClick={() => onLaunchStudio()}>
-                    Start a blank project &rarr;
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* 7B. PROFILE */}
-        <section id="profile" className="section-band">
-          <div className="container profile-grid">
-            <div>
-              <span className="eyebrow-text">YOUR PROFILE</span>
-              <h2 className="section-h2">Your bench, synced everywhere.</h2>
-              <p className="section-lead">
-                Work locally in your browser with zero setup, or sign in to sync your circuits, firmware sketches, and Astronics Alpha builds across devices.
-              </p>
-            </div>
-            <div className="profile-card">
-              <div className="profile-top">
-                <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-                    <polygon points="24,3 42,13.5 42,34.5 24,45 6,34.5 6,13.5" fill="rgba(249,115,22,0.10)" stroke="var(--accent)" strokeWidth="1.8" />
-                    <circle cx="24" cy="19" r="5" stroke="#ffffff" strokeWidth="1.8" />
-                    <path d="M15 33c1.8-4 5.2-6 9-6s7.2 2 9 6" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                  <div>
-                    <p style={{ margin: "0 0 3px", fontFamily: "var(--font-display)", fontSize: "16px", fontWeight: 700 }}>
-                      {currentUser ? currentUser.name : "Guest Workspace"}
-                    </p>
-                    <p style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--text-secondary)" }}>
-                      {currentUser ? currentUser.email : "Local browser storage · Astronics Alpha"}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="ol-btn ol-btn-lg ol-btn-white"
-                  onClick={() => (currentUser ? onOpenProfile?.() : onOpenAuth?.())}
-                >
-                  {currentUser ? "Manage Profile →" : "Sign in / Sign up →"}
-                </button>
-              </div>
-              <div className="profile-stats">
-                <div className="profile-stat-box">
-                  <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "4px" }}>Storage</span>
-                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "12.5px", fontWeight: 600 }}>{currentUser ? "Cloud + Local" : "Local Browser"}</span>
-                </div>
-                <div className="profile-stat-box">
-                  <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "4px" }}>Target Board</span>
-                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "12.5px", fontWeight: 600 }}>ATmega328P</span>
-                </div>
-                <div className="profile-stat-box">
-                  <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "4px" }}>Saved Builds</span>
-                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "12.5px", fontWeight: 600, color: "var(--accent-soft)" }}>{savedProjects.length} Projects</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 8. ASTRONICS ALPHA + DOCUMENTATION */}
-        <section id="alpha-board" className="section-band">
-          <div className="container">
-            <div className="alpha-top-grid">
-              <div>
-                <span className="eyebrow-text">ASTRONICS ALPHA</span>
-                <h2 className="section-h2">The board ORBIT is built around.</h2>
-                <p className="section-lead">
-                  A hexagonal ATmega328P development board. What you simulate in ORBIT maps pin for pin to the hardware on your desk.
-                </p>
-                <div className="spec-table-box">
-                  <table className="spec-table">
-                    <tbody>
-                      <tr><th scope="row">MCU</th><td>ATmega328P (DIP-28)</td></tr>
-                      <tr><th scope="row">Clock</th><td>16 MHz</td></tr>
-                      <tr><th scope="row">Logic Level</th><td>5 V</td></tr>
-                      <tr><th scope="row">Input Voltage</th><td>7–12 V on VIN or USB-B</td></tr>
-                      <tr><th scope="row">Flash / SRAM</th><td>32 KB Flash &middot; 2 KB SRAM</td></tr>
-                      <tr><th scope="row">PWM Pins</th><td>3, 5, 6, 9, 10, 11</td></tr>
-                      <tr><th scope="row">Bootloader</th><td>STK500v1 (115200 / 57600 baud)</td></tr>
-                      <tr><th scope="row">Shields</th><td>Standard Arduino Uno shields plug straight on</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="gallery-card">
-                <div className="gallery-bar">
-                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>HARDWARE VIEW</span>
-                  <div style={{ display: "flex", gap: "6px" }}>
-                    <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "top"} onClick={() => setAlphaPhoto("top")}>Top PCB</button>
-                    <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "macro"} onClick={() => setAlphaPhoto("macro")}>3/4 Macro</button>
-                    <button type="button" className="gallery-btn" aria-pressed={alphaPhoto === "bench"} onClick={() => setAlphaPhoto("bench")}>Bench Test</button>
-                  </div>
-                </div>
-                <div className="gallery-viewport">
-                  <img src={ALPHA_PHOTOS[alphaPhoto].src} alt={ALPHA_PHOTOS[alphaPhoto].alt} />
-                </div>
-              </div>
-            </div>
-
-            {/* Alpha Documentation Block */}
-            <div className="alpha-docs-wrap">
-              <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", marginBottom: "28px" }}>
-                <span className="eyebrow-text">ASTRONICS ALPHA DOCUMENTATION</span>
-                <h3 className="section-h2" style={{ marginBottom: "10px" }}>Hardware Pins, Wiring &amp; C++ SDK</h3>
-                <p className="section-lead" style={{ textAlign: "center" }}>
-                  Comprehensive reference guide for the Astronics Alpha pinout, circuit connection rules, and core embedded functions.
-                </p>
-              </div>
-
-              <div className="alpha-docs-card">
-                <div className="docs-tablist" role="tablist">
-                  <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "pins"} onClick={() => setActiveDocTab("pins")}>1. Astronics Alpha Pins</button>
-                  <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "wiring"} onClick={() => setActiveDocTab("wiring")}>2. Wiring Logic &amp; Principles</button>
-                  <button type="button" role="tab" className="docs-tab" aria-selected={activeDocTab === "sdk"} onClick={() => setActiveDocTab("sdk")}>3. IDE C++ Functions</button>
-                </div>
-
-                <div style={{ padding: "24px" }}>
-                  {activeDocTab === "pins" && (
-                    <div className="pins-doc-grid">
-                      <div>
-                        <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)", marginBottom: "12px" }}>
-                          SELECT A PIN TO INSPECT:
-                        </span>
-                        <div className="pins-btn-grid">
-                          {Object.keys(PIN_DETAILS).map((k) => (
-                            <button
-                              key={k}
-                              type="button"
-                              className="pin-select-btn"
-                              aria-pressed={selectedPin === k}
-                              onClick={() => setSelectedPin(k)}
-                            >
-                              {k}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="pin-detail-box">
-                        <h4 style={{ margin: "0 0 4px", fontFamily: "var(--font-display)", fontSize: "1.25rem", fontWeight: 700 }}>{currentPinDetail.name}</h4>
-                        <p style={{ margin: "0 0 14px", fontSize: "12.5px", color: "var(--text-muted)" }}>{currentPinDetail.mode}</p>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
-                          <span style={{ padding: "5px 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>
-                            <strong style={{ color: "var(--accent-soft)" }}>Voltage:</strong> {currentPinDetail.voltage}
-                          </span>
-                          <span style={{ padding: "5px 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-secondary)" }}>
-                            <strong style={{ color: "var(--accent-soft)" }}>Registers:</strong> {currentPinDetail.registers}
-                          </span>
-                        </div>
-                        <p style={{ margin: "0 0 18px", fontSize: "13.5px", lineHeight: 1.6, color: "var(--text-secondary)" }}>{currentPinDetail.desc}</p>
-                        <div style={{ marginBottom: "8px", fontFamily: "var(--font-mono)", fontSize: "10.5px", color: "var(--text-muted)" }}>USAGE EXAMPLE:</div>
-                        <div style={{ position: "relative", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", padding: "14px 16px" }}>
-                          <button
-                            type="button"
-                            onClick={handleCopyPinCode}
-                            style={{ position: "absolute", top: "10px", right: "10px", height: "26px", padding: "0 10px", background: "var(--bg-card)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontSize: "11px", color: "var(--text-secondary)", cursor: "pointer" }}
-                          >
-                            {copiedCode ? "Copied" : "Copy"}
-                          </button>
-                          <pre style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: "12px", lineHeight: 1.6, color: "#e2e8f0", overflowX: "auto" }}>
-                            <code>{currentPinDetail.example}</code>
-                          </pre>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeDocTab === "wiring" && (
-                    <div className="docs-cards-grid">
-                      {[
-                        { t: "Current-Limiting Resistors", d: "Always place a 220 Ω–330 Ω resistor in series with 5 mm LEDs on 5 V digital pins. The MNA solver flags overcurrent and LED burnout immediately.", c: "D13 → [220 Ω] → LED(+) → LED(-) → GND" },
-                        { t: "Pull-Down / Pull-Up Inputs", d: "Mechanical push buttons float when open. Use a 10 kΩ pull-down resistor to GND or enable the internal pull-up with INPUT_PULLUP.", c: "pinMode(2, INPUT_PULLUP); // Active LOW" },
-                        { t: "Common Ground Reference", d: "All breadboard rails, external 9 V supplies, and sensors must share a common GND net with the Astronics Alpha board.", c: "Alpha GND ↔ Breadboard (-) Rail" },
-                        { t: "Power Rail Isolation", d: "Use 5V for standard TTL logic, 3.3V for low-voltage sensors, and 7–12 V only on VIN. Never short 5V directly to GND.", c: "5V Max Draw: 500 mA (USB) · 800 mA (VIN)" },
-                      ].map((r) => (
-                        <div key={r.t} className="doc-rule-card">
-                          <h4 style={{ margin: "0 0 6px", fontFamily: "var(--font-display)", fontSize: "14.5px" }}>{r.t}</h4>
-                          <p style={{ margin: "0 0 10px", fontSize: "13px", lineHeight: 1.55, color: "var(--text-secondary)" }}>{r.d}</p>
-                          <code style={{ display: "block", padding: "8px 10px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--accent-soft)" }}>{r.c}</code>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {activeDocTab === "sdk" && (
-                    <div className="docs-cards-grid">
-                      {[
-                        { t: "Digital I/O", d: "Configure pin direction and drive 0 V / 5 V logic states on D0–D13 or A0–A5.", c: "pinMode(pin, OUTPUT); digitalWrite(pin, HIGH);" },
-                        { t: "PWM & Analog", d: "Read 10-bit ADC values (0–1023) on A0–A5 and output 8-bit PWM (0–255) on pins 3, 5, 6, 9, 10, 11.", c: "analogWrite(9, analogRead(A0) / 4);" },
-                        { t: "Serial Telemetry", d: "Stream debug strings or numeric values to the ORBIT Serial Monitor and Serial Plotter.", c: "Serial.begin(9600); Serial.println(val);" },
-                        { t: "Peripherals & Timing", d: "Control SG90 servos, ultrasonic echo timing with pulseIn(), and I2C OLED/LCD displays via Wire.", c: "servo.attach(9); servo.write(90);" },
-                      ].map((r) => (
-                        <div key={r.t} className="doc-rule-card">
-                          <h4 style={{ margin: "0 0 6px", fontFamily: "var(--font-display)", fontSize: "14.5px" }}>{r.t}</h4>
-                          <p style={{ margin: "0 0 10px", fontSize: "13px", lineHeight: 1.55, color: "var(--text-secondary)" }}>{r.d}</p>
-                          <code style={{ display: "block", padding: "8px 10px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "6px", fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--accent-soft)" }}>{r.c}</code>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 9. COMMUNITY & FAQ */}
-        <section className="section-band">
-          <div className="container community-grid">
-            <div>
-              <span className="eyebrow-text">ASTRONICS HARDWARE COMMUNITY</span>
-              <h2 className="section-h2">Share builds, inspect pinouts, teach live.</h2>
-              <p className="section-lead">
-                Save circuits locally or publish to your Astronics showcase. Everything stays aligned across Design, Develop and Explore with zero installs required.
-              </p>
-              <div style={{ marginTop: "24px", display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                <button type="button" className="ol-btn ol-btn-lg ol-btn-white" onClick={() => onLaunchStudio()}>Open Studio &rarr;</button>
-                <button type="button" className="ol-btn ol-btn-lg ol-btn-ghost" onClick={() => scrollTo("alpha-board")}>Inspect Pinout</button>
-              </div>
-            </div>
-            <div className="community-card-img">
-              <img src="/images/landing/community.webp" alt="ORBIT by Astronics — Design, Develop, Explore workflow card" />
-            </div>
-          </div>
-        </section>
-
-        <section id="faq" className="section-band" style={{ borderBottom: "none" }}>
-          <div className="container">
-            <span className="eyebrow-text">FAQ</span>
-            <h2 className="section-h2">Frequently Asked Questions</h2>
-            <div className="faq-list">
-              <details className="faq-item">
-                <summary>Does ORBIT flash physical Astronics Alpha boards straight from the browser?</summary>
-                <div className="faq-answer">Yes. Chromium browsers (Chrome, Edge, Brave, Opera) connect directly over Web Serial using strict STK500v1 framing, DTR/RTS auto-reset, ATmega328P signature verification (<code>0x1E 0x95 0x0F</code>), and full 128-byte flash readback checks.</div>
-              </details>
-              <details className="faq-item">
-                <summary>Why does every new workspace start empty?</summary>
-                <div className="faq-answer">Blank launches ensure you never inherit stale wiring or phantom pin states from another sketch. Pick one of the verified starter circuits or open a saved build from Your Recents whenever you want pre-built templates.</div>
-              </details>
-              <details className="faq-item">
-                <summary>Do the Oscilloscope and Serial Plotter ever draw fake demo waves?</summary>
-                <div className="faq-answer">No. Traces render strictly from real pin/net samples and parsed Serial telemetry produced by the running ATmega328P simulation loop.</div>
-              </details>
-            </div>
-          </div>
-        </section>
-      </main>
+        </div>
+      )}
 
       {/* Search Modal */}
       {isSearchOpen && (
@@ -2244,9 +2679,9 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
             <div style={{ padding: "10px 14px 16px", display: "flex", flexDirection: "column", gap: "6px", maxHeight: "280px", overflowY: "auto" }}>
               {searchItems.map((item) => (
                 <button
-                  key={item.id}
+                  key={item.label}
                   type="button"
-                  onClick={() => scrollTo(item.id)}
+                  onClick={() => navigateTo(item.page, item.id)}
                   style={{
                     padding: "9px 12px",
                     borderRadius: "var(--radius-sm)",

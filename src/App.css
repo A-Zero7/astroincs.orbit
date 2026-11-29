@@ -1050,3 +1050,105 @@ body.orbit-studio-mode #root {
 .orbit-pop-under {
   animation: popUnderFade 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* =========================================================
+   ORBIT HEXAGONAL CURSOR SYSTEM (HOME PAGE ONLY)
+   ========================================================= */
+:root {
+  --orbit-cursor-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Cpolygon points='7,4.07 15,4.07 19,11 15,17.93 7,17.93 3,11' fill='rgba(7,13,18,0.18)' stroke='%23070d12' stroke-width='2.8' stroke-linejoin='miter'/%3E%3Cpolygon points='7,4.07 15,4.07 19,11 15,17.93 7,17.93 3,11' fill='none' stroke='%23ffffff' stroke-width='1.4' stroke-linejoin='miter'/%3E%3Ccircle cx='11' cy='11' r='1.4' fill='%23ffffff' stroke='%23070d12' stroke-width='0.9'/%3E%3C/svg%3E") 11 11, default;
+  --orbit-cursor-hex-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Cpolygon points='7,4.07 15,4.07 19,11 15,17.93 7,17.93 3,11' fill='rgba(7,13,18,0.28)' stroke='%23070d12' stroke-width='2.8' stroke-linejoin='miter'/%3E%3Cpolygon points='7,4.07 15,4.07 19,11 15,17.93 7,17.93 3,11' fill='none' stroke='%23ffffff' stroke-width='1.5' stroke-linejoin='miter'/%3E%3Cpolygon points='9.2,7.88 12.8,7.88 14.6,11 12.8,14.12 9.2,14.12 7.4,11' fill='%23ffffff' stroke='%23070d12' stroke-width='0.9' stroke-linejoin='miter'/%3E%3C/svg%3E") 11 11, pointer;
+}
+
+html:has(.orbit-landing-root),
+body:has(.orbit-landing-root),
+.orbit-landing-root,
+.astronia-home-root,
+:is(.orbit-landing-root, .astronia-home-root) [style*="cursor: default"],
+:is(.orbit-landing-root, .astronia-home-root) [style*="cursor:default"] {
+  cursor: var(--orbit-cursor-hex) !important;
+}
+
+:is(.orbit-landing-root, .astronia-home-root) :is(
+  a,
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  label[for],
+  select,
+  summary,
+  .cursor-pointer,
+  .brand-btn,
+  .nav-btn,
+  .ol-btn,
+  .search-trigger,
+  .home-search-item,
+  .starter-card,
+  .recents-card,
+  .comp-scatter-item,
+  .comp-filter-btn,
+  .docs-pin-chip,
+  [style*="cursor: pointer"],
+  [style*="cursor:pointer"]
+) {
+  cursor: var(--orbit-cursor-hex-pointer) !important;
+}
+
+:is(.orbit-landing-root, .astronia-home-root) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]),
+  textarea,
+  [contenteditable="true"],
+  .cursor-text
+) {
+  cursor: text !important;
+}
+
+:is(.orbit-landing-root, .astronia-home-root) :is(
+  :disabled,
+  [disabled],
+  [aria-disabled="true"],
+  .cursor-not-allowed
+) {
+  cursor: not-allowed !important;
+}
+
+/* =========================================================
+   ORBIT BRAND LOGO ORBITAL ANIMATION
+   ========================================================= */
+@keyframes orbitRingPrecession {
+  0%,
+  100% {
+    transform: rotate(-28deg);
+  }
+  50% {
+    transform: rotate(-21deg);
+  }
+}
+
+.orbit-brand-svg {
+  overflow: visible;
+  display: block;
+  flex-shrink: 0;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.orbit-brand-ring-group {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transform: rotate(-28deg);
+  animation: orbitRingPrecession 7s ease-in-out infinite;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:hover .orbit-brand-svg,
+.brand-btn:hover .orbit-brand-svg {
+  transform: scale(1.08);
+}
+
+button:hover .orbit-brand-ring-group,
+.brand-btn:hover .orbit-brand-ring-group {
+  animation-play-state: paused;
+  transform: rotate(-14deg);
+}
+

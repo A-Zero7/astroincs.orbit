@@ -52,10 +52,25 @@ describe("Anti-Inspect and DevTools Protection Shield", () => {
       expect(shouldBlockKeyShortcut({ key: "U", metaKey: true })).toBe(true);
     });
 
-    it("does not block normal typing and shortcuts like Ctrl+C or Ctrl+V", () => {
+    it("blocks macOS Cmd+Option+I/J/C/U and Firefox Ctrl+Shift+K/E shortcuts", () => {
+      expect(shouldBlockKeyShortcut({ key: "i", metaKey: true, altKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "j", metaKey: true, altKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "c", metaKey: true, altKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "u", metaKey: true, altKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "k", ctrlKey: true, shiftKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "e", ctrlKey: true, shiftKey: true })).toBe(true);
+    });
+
+    it("blocks keyboard context-menu triggers (Shift+F10 and ContextMenu key)", () => {
+      expect(shouldBlockKeyShortcut({ key: "F10", shiftKey: true })).toBe(true);
+      expect(shouldBlockKeyShortcut({ key: "ContextMenu" })).toBe(true);
+    });
+
+    it("does not block normal typing and shortcuts like Ctrl+C or Ctrl+V or Ctrl+S", () => {
       expect(shouldBlockKeyShortcut({ key: "c", ctrlKey: true, shiftKey: false })).toBe(false);
       expect(shouldBlockKeyShortcut({ key: "v", ctrlKey: true, shiftKey: false })).toBe(false);
       expect(shouldBlockKeyShortcut({ key: "a", ctrlKey: true, shiftKey: false })).toBe(false);
+      expect(shouldBlockKeyShortcut({ key: "s", ctrlKey: true, shiftKey: false })).toBe(false);
     });
   });
 });

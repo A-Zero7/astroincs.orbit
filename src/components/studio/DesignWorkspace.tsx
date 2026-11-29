@@ -79,33 +79,35 @@ const renderWalnutSymbol = (id: string) => {
     case "alpha":
       return (
         <svg viewBox="0 0 64 64" className="w-5 h-5 flex-shrink-0" fill="none">
-          <polygon
-            points="32,6 55,19.3 55,44.7 32,58 9,44.7 9,19.3"
-            fill="rgba(67,38,22,0.06)"
-            stroke="#432616"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
-          />
-          <rect
-            x="22"
-            y="20"
-            width="20"
-            height="24"
-            rx="2"
-            fill="rgba(67,38,22,0.12)"
-            stroke="#432616"
-            strokeWidth="1.8"
-          />
-          <path d="M28 20 A4 4 0 0 0 36 20" fill="transparent" stroke="#432616" strokeWidth="1.5" />
-          <line x1="13" y1="26" x2="22" y2="26" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="11" y1="32" x2="22" y2="32" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="13" y1="38" x2="22" y2="38" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="42" y1="26" x2="51" y2="26" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="42" y1="32" x2="53" y2="32" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="42" y1="38" x2="51" y2="38" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
-          <line x1="32" y1="11" x2="32" y2="17" stroke="#432616" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="32" y1="47" x2="32" y2="53" stroke="#432616" strokeWidth="1.6" strokeLinecap="round" />
-          <text x="32" y="34.5" fill="#432616" fontSize="6" fontFamily="monospace" fontWeight="800" textAnchor="middle" letterSpacing="0.5">MCU</text>
+          <g transform="rotate(90 32 32)">
+            <polygon
+              points="32,6 55,19.3 55,44.7 32,58 9,44.7 9,19.3"
+              fill="rgba(67,38,22,0.06)"
+              stroke="#432616"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+            <rect
+              x="22"
+              y="20"
+              width="20"
+              height="24"
+              rx="2"
+              fill="rgba(67,38,22,0.12)"
+              stroke="#432616"
+              strokeWidth="1.8"
+            />
+            <path d="M28 20 A4 4 0 0 0 36 20" fill="transparent" stroke="#432616" strokeWidth="1.5" />
+            <line x1="13" y1="26" x2="22" y2="26" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="11" y1="32" x2="22" y2="32" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="13" y1="38" x2="22" y2="38" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="42" y1="26" x2="51" y2="26" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="42" y1="32" x2="53" y2="32" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="42" y1="38" x2="51" y2="38" stroke="#432616" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="32" y1="11" x2="32" y2="17" stroke="#432616" strokeWidth="1.6" strokeLinecap="round" />
+            <line x1="32" y1="47" x2="32" y2="53" stroke="#432616" strokeWidth="1.6" strokeLinecap="round" />
+          </g>
+          <text x="32" y="32" fill="#432616" fontSize="6" fontFamily="monospace" fontWeight="800" textAnchor="middle" dominantBaseline="central" letterSpacing="0.5">MCU</text>
         </svg>
       );
     case "breadboard":

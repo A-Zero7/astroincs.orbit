@@ -863,7 +863,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
                     <SwitchRow
                       label="Auto-save project"
-                      description="Save changes automatically every 30 seconds."
+                      description="Synchronize workspace state automatically every 30 seconds."
                       checked={draft.autoSaveProject}
                       onChange={(checked) =>
                         updateDraft((prev) => ({ ...prev, autoSaveProject: checked }))
@@ -1209,7 +1209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                         }}
                       >
                         <span>
-                          Stored locally in your browser. Never shared with third parties.
+                          Kept locally for your session. Never shared with third parties.
                         </span>
                         <a
                           href="https://aistudio.google.com/app/apikey"

@@ -1,8 +1,7 @@
-import { saveProjectEntryToStorage, type SavedProjectItem } from "./core/project/savedProjectsStore";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import "./App.css";
 import { AnimatePresence, motion } from "framer-motion";
-import { Folder, Compass, User, Settings, RotateCcw, X } from "lucide-react";
+import { Folder, Compass, Settings, RotateCcw, X } from "lucide-react";
 
 import type {
   CircuitComponent,
@@ -26,17 +25,6 @@ import { importProjectFromJson, exportProjectToJson } from "./core/project/proje
 import type { OrbitProject } from "./core/project/projectTypes";
 import { cinematicAudio } from "./core/audio/cinematicLaunchAudio";
 import { orbitTour } from "./tour";
-import { AuthModal } from "./components/auth/AuthModal";
-import { AuthPage } from "./components/auth/AuthPage";
-import { ProfilePageModal } from "./components/auth/ProfilePageModal";
-import {
-  getCurrentSessionUser,
-  updateUserProfile,
-  signOutUser,
-  type UserProfile,
-} from "./core/auth/userAuthStore";
-import { supabase } from "./core/supabase/supabaseClient";
-import { orbitApi } from "./core/api/orbitClient";
 
 function getDefaultProperties(type: string): Record<string, string | number | boolean> {
   switch (type) {
@@ -94,9 +82,6 @@ export default function App() {
   const { isDark } = useTheme();
   const { settings } = useSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isPropertiesPanelOpen, setIsPropertiesPanelOpen] = useState(true);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(true);
   const [activeFileName, setActiveFileName] = useState("main.ino");
@@ -122,7 +107,7 @@ export default function App() {
       window.removeEventListener("astronia:open-settings", handleOpenSettingsEvent);
     };
   }, []);
-  const [currentView, setCurrentView] = useState<"home" | "studio" | "auth">("home");
+  const [currentView, setCurrentView] = useState<"home" | "studio">("home");
 
   // View mode scroll locking: ONLY the home page is scrollable, studio is strictly 100% rigid locked
   useEffect(() => {
@@ -194,56 +179,6 @@ export default function App() {
   // Firmware uploaded/flashed to the virtual MCU board
   const [uploadedCode, setUploadedCode] = useState<string>("");
   const [isUploading, setIsUploading] = useState<boolean>(false);
-
-  // Sync Supabase Auth session & load shared ?workspace=<id> if present
-  useEffect(() => {
-    let active = true;
-    getCurrentSessionUser().then((u) => {
-      if (active) setCurrentUser(u);
-    });
-
-    const sub = supabase?.auth.onAuthStateChange(() => {
-      getCurrentSessionUser().then((u) => {
-        if (active) setCurrentUser(u);
-      });
-    });
-
-    const params = new URLSearchParams(window.location.search);
-    const workspaceId = params.get("workspace") || params.get("project");
-    if (workspaceId && /^[a-zA-Z0-9_-]{4,64}$/.test(workspaceId)) {
-      orbitApi
-        .getProject(workspaceId)
-        .then(({ project }) => {
-          if (!active || !project) return;
-          const graph = project.circuit_graph;
-          if (graph && Array.isArray(graph.components) && Array.isArray(graph.connections)) {
-            const validComps = graph.components.filter(
-              (c: any) => c && typeof c.id === "string" && typeof c.type === "string"
-            );
-            const validConns = graph.connections.filter(
-              (w: any) => w && typeof w.id === "string" && typeof w.fromComponentId === "string" && typeof w.toComponentId === "string"
-            );
-            setComponents(validComps);
-            setConnections(validConns);
-          }
-          if (typeof project.code === "string" && project.code.length <= 131072) {
-            setCode(project.code);
-          }
-          if (typeof project.name === "string" && project.name.trim()) {
-            setProjectName(project.name.trim());
-          }
-          setCurrentView("studio");
-        })
-        .catch(() => {
-          // Ignore unavailable/private workspace IDs gracefully
-        });
-    }
-
-    return () => {
-      active = false;
-      sub?.data?.subscription?.unsubscribe();
-    };
-  }, []);
 
   // Global smooth windy hover and tactile button tap sound effects across the application
   useEffect(() => {
@@ -844,19 +779,6 @@ export default function App() {
 
     const defaultFileName = `${sanitizedBaseName}.orbit`;
     const jsonContent = exportProjectToJson(updatedProject);
-
-    // Record into user's saved projects store
-    saveProjectEntryToStorage({
-      id: currentProj.id || `proj_${Date.now()}`,
-      name: projectName,
-      updatedAt: Date.now(),
-      description: `Saved project with ${componentsRef.current.length} components and ${connectionsRef.current.length} wires`,
-      componentCount: componentsRef.current.length,
-      wireCount: connectionsRef.current.length,
-      components: componentsRef.current,
-      connections: connectionsRef.current,
-      code: code,
-    });
 
     // 1. Try modern File System Access Directory Picker (Saves all files into the same folder, similar to VS Code)
     if ("showDirectoryPicker" in window) {
@@ -1466,24 +1388,30 @@ export default function App() {
     setTimeout(() => setAutoSaveNotification(null), 3500);
   }, []);
 
-  const handleLoadSavedProject = useCallback(
-    (project: SavedProjectItem) => {
-      fileHandleRef.current = null;
-      const clonedComponents: CircuitComponent[] = JSON.parse(JSON.stringify(project.components || []));
-      const clonedConnections: CircuitConnection[] = JSON.parse(JSON.stringify(project.connections || []));
+  const handleOpenProjectFromFileExplorer = useCallback(async () => {
+    const loadJsonText = (rawText: string, fileName?: string) => {
+      const { project, error } = importProjectFromJson(rawText);
+      if (error) {
+        setAutoSaveNotification(`Open failed: ${error}`);
+        setTimeout(() => setAutoSaveNotification(null), 4000);
+        return;
+      }
+      const clonedComponents: CircuitComponent[] = JSON.parse(JSON.stringify(project.circuit?.components || []));
+      const clonedConnections: CircuitConnection[] = JSON.parse(JSON.stringify(project.circuit?.connections || []));
+      const pCode = project.firmware?.sketches?.[0]?.code || "";
+      const cleanName = (project.name || fileName || "Imported Project").replace(/\.(orbit|json|circuit|astronia)$/i, "");
       setComponents(clonedComponents);
       setConnections(clonedConnections);
-      const pCode = project.code || "";
       setCode(pCode);
       setUploadedCode(pCode);
-      setProjectName(project.name || "Saved Project");
-      setActiveFileName("main.ino");
+      setProjectName(cleanName);
+      setActiveFileName(project.firmware?.sketches?.[0]?.name || "main.ino");
       projectStore.setCircuit(clonedComponents, clonedConnections);
       projectStore.setSketches(
-        [{ id: "sketch_main", name: "main.ino", code: pCode, updatedAt: Date.now() }],
+        [{ id: "sketch_main", name: project.firmware?.sketches?.[0]?.name || "main.ino", code: pCode, updatedAt: Date.now() }],
         "sketch_main"
       );
-      projectStore.updateProjectName(project.name || "Saved Project");
+      projectStore.updateProjectName(cleanName);
       pushHistorySnapshot(clonedComponents, clonedConnections);
       runtimeController.stop();
       if (clonedComponents.some((c) => c.type === "astronics-alpha")) {
@@ -1495,65 +1423,65 @@ export default function App() {
       }
       setCurrentView("studio");
       handleWorkspaceChange("design");
-      setAutoSaveNotification(`Loaded saved project: ${project.name}`);
+      setAutoSaveNotification(`Opened project: ${cleanName}`);
       setTimeout(() => setAutoSaveNotification(null), 3500);
       window.dispatchEvent(
         new CustomEvent("astronia:template-loaded", {
-          detail: { code: pCode, name: project.name, fileName: "main.ino" },
+          detail: { code: pCode, name: cleanName, fileName: project.firmware?.sketches?.[0]?.name || "main.ino" },
         })
       );
-    },
-    [pushHistorySnapshot, settings.simulationSpeed]
-  );
+    };
 
-  if (currentView === "auth") {
-    return (
-      <AuthPage
-        onBack={() => setCurrentView("home")}
-        onSuccess={(user) => {
-          setCurrentUser(user);
-          setCurrentView("home");
-        }}
-      />
-    );
-  }
+    if ("showOpenFilePicker" in window) {
+      try {
+        const [handle] = await (window as any).showOpenFilePicker({
+          multiple: false,
+          types: [
+            {
+              description: "ORBIT Project (*.orbit, *.astronia, *.circuit, *.json)",
+              accept: { "application/json": [".orbit", ".astronia", ".circuit", ".json"] },
+            },
+          ],
+        });
+        if (!handle) return;
+        fileHandleRef.current = handle;
+        const file = await handle.getFile();
+        const rawText = await file.text();
+        loadJsonText(rawText, file.name);
+        return;
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
+      }
+    }
+
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".orbit,.astronia,.circuit,.json";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      fileHandleRef.current = null;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          loadJsonText(reader.result, file.name);
+        }
+      };
+      reader.readAsText(file);
+    };
+    input.click();
+  }, [pushHistorySnapshot, settings.simulationSpeed]);
 
   if (currentView === "home") {
     return (
-      <>
-        <AstroniaHomePage
-          onLaunchStudio={() => {
-            openStudioTourPendingRef.current = true;
-            setCurrentView("studio");
-          }}
-          onLoadTemplate={handleLoadTemplate}
-          onLoadSavedProject={handleLoadSavedProject}
-          currentUser={currentUser}
-          onOpenAuth={() => setCurrentView("auth")}
-          onOpenProfile={() => (currentUser ? setIsProfileModalOpen(true) : setCurrentView("auth"))}
-        />
-        <AuthModal
-          isOpen={isAuthModalOpen}
-          onClose={() => setIsAuthModalOpen(false)}
-          onSuccess={(user) => setCurrentUser(user)}
-        />
-        {currentUser && (
-          <ProfilePageModal
-            isOpen={isProfileModalOpen}
-            onClose={() => setIsProfileModalOpen(false)}
-            user={currentUser}
-            onUpdateUser={async (updated) => {
-              const res = await updateUserProfile(updated);
-              setCurrentUser(res.user);
-            }}
-            onLogout={async () => {
-              await signOutUser();
-              setCurrentUser(null);
-              setIsProfileModalOpen(false);
-            }}
-          />
-        )}
-      </>
+      <AstroniaHomePage
+        onLaunchStudio={() => {
+          openStudioTourPendingRef.current = true;
+          setCurrentView("studio");
+        }}
+        onLoadTemplate={handleLoadTemplate}
+        onOpenFromFileExplorer={() => void handleOpenProjectFromFileExplorer()}
+      />
     );
   }
 
@@ -1679,24 +1607,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* Bottom user & settings — Pure symbols without outer shape */}
+            {/* Bottom settings — Pure symbol without outer shape */}
             <div className="flex flex-col gap-2 items-center">
-              <button
-                type="button"
-                onClick={() => (currentUser ? setIsProfileModalOpen(true) : setIsAuthModalOpen(true))}
-                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer ${currentUser
-                  ? isDark
-                    ? "text-cyan-400 hover:text-cyan-300"
-                    : "text-emerald-700 hover:text-emerald-900"
-                  : isDark
-                    ? "text-gray-400 hover:text-white"
-                    : "text-[#725743] hover:text-[#1f140e]"
-                  }`}
-                aria-label={currentUser ? `Account (${currentUser.name})` : "Sign in"}
-                title={currentUser ? currentUser.name : "Sign in"}
-              >
-                <User className="w-4.5 h-4.5" strokeWidth={1.8} />
-              </button>
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(true)}
@@ -1927,29 +1839,6 @@ export default function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
       />
-
-      {/* Shared Astronics Auth & Profile Modals */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={(user) => setCurrentUser(user)}
-      />
-      {currentUser && (
-        <ProfilePageModal
-          isOpen={isProfileModalOpen}
-          onClose={() => setIsProfileModalOpen(false)}
-          user={currentUser}
-          onUpdateUser={async (updated) => {
-            const res = await updateUserProfile(updated);
-            setCurrentUser(res.user);
-          }}
-          onLogout={async () => {
-            await signOutUser();
-            setCurrentUser(null);
-            setIsProfileModalOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 }

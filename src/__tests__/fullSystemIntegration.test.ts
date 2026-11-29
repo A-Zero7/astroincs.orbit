@@ -15,7 +15,7 @@ import { compilerService } from "../core/firmware/compilerService";
 import { ArduinoSimulationRunner } from "../core/simulation/arduinoRuntime";
 import { PROJECT_PRESETS } from "../core/templates/projectTemplates";
 
-describe("Full System End-to-End Verification: Backend, Frontend, Drivers & Tri-Workspace Pin-by-Pin Cohesion", () => {
+describe("Full System End-to-End Verification: Core Simulation, Frontend, Drivers & Tri-Workspace Pin-by-Pin Cohesion", () => {
   /* =========================================================================
      1. HARDWARE MCU BOARD: Pin-by-Pin Definition & Silkscreen Verification
      ========================================================================= */

@@ -1,6 +1,59 @@
 import React from "react";
 import { useOptionalTheme } from "../../core/theme/ThemeContext";
 
+export interface OrbitBrandMarkProps {
+  size?: number | undefined;
+  accentColor?: string | undefined;
+  className?: string | undefined;
+}
+
+/**
+ * Shared animated ORBIT orbital mark (circular core, tilted elliptical ring,
+ * and continuously orbiting orange satellite) used across Landing & Auth screens.
+ */
+export const OrbitBrandMark: React.FC<OrbitBrandMarkProps> = ({
+  size = 20,
+  accentColor = "var(--accent, #f97316)",
+  className = "",
+}) => {
+  const orbitPath = "M 22.5,12 A 10.5,4 0 1,0 1.5,12 A 10.5,4 0 1,0 22.5,12 Z";
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={`orbit-brand-svg ${className}`.trim()}
+    >
+      <circle
+        cx="12"
+        cy="12"
+        r="8.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        className="orbit-brand-core"
+      />
+      <g className="orbit-brand-ring-group">
+        <path
+          d={orbitPath}
+          stroke="currentColor"
+          strokeWidth="1.5"
+          fill="none"
+        />
+        <circle cx="0" cy="0" r="1.9" fill={accentColor}>
+          <animateMotion
+            dur="5s"
+            repeatCount="indefinite"
+            begin="-0.9s"
+            path={orbitPath}
+          />
+        </circle>
+      </g>
+    </svg>
+  );
+};
+
 export interface AstroniaLogoProps {
   size?: "sm" | "md" | "lg" | "xl" | number;
   showWordmark?: boolean;
@@ -75,6 +128,7 @@ export const AstroniaLogo: React.FC<AstroniaLogoProps> = ({
             display: "block",
           }}
           draggable={false}
+          onDragStart={(e) => e.preventDefault()}
         />
         {subtitle && (
           <span

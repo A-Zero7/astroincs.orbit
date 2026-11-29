@@ -11,9 +11,10 @@ export function shouldBlockContextMenu(target: {
   closest?: ((selector: string) => unknown) | undefined;
 } | null): boolean {
   if (!target) return true;
+  const tag = target.tagName?.toUpperCase();
   if (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
     Boolean(target.isContentEditable) ||
     Boolean(target.closest?.(".orbit-code-editor")) ||
     Boolean(target.closest?.(".monaco-editor"))
@@ -28,29 +29,40 @@ export function shouldBlockKeyShortcut(event: {
   ctrlKey?: boolean | undefined;
   metaKey?: boolean | undefined;
   shiftKey?: boolean | undefined;
+  altKey?: boolean | undefined;
 }): boolean {
-  // F12 -> DevTools
-  if (event.key === "F12") return true;
+  const upperKey = event.key.toUpperCase();
+
+  // F12 -> DevTools; ContextMenu / Shift+F10 -> Context menu inspection
+  if (upperKey === "F12" || upperKey === "CONTEXTMENU") return true;
+  if (event.shiftKey && upperKey === "F10") return true;
 
   const isCtrlOrCmd = Boolean(event.ctrlKey || event.metaKey);
   if (isCtrlOrCmd) {
-    const key = event.key.toUpperCase();
-    // Ctrl+Shift+I (DevTools Inspect)
-    // Ctrl+Shift+J (DevTools Console)
-    // Ctrl+Shift+C (DevTools Element Inspector)
-    if (event.shiftKey && (key === "I" || key === "J" || key === "C")) {
+    // Ctrl+Shift+I/J/C/K/E (Windows/Linux DevTools) and Cmd+Option+I/J/C/K (macOS DevTools)
+    if (
+      (event.shiftKey || event.altKey) &&
+      (upperKey === "I" ||
+        upperKey === "J" ||
+        upperKey === "C" ||
+        upperKey === "K" ||
+        upperKey === "E")
+    ) {
       return true;
     }
-    // Ctrl+U (View Page Source)
-    if (key === "U") {
+    // Ctrl+U / Cmd+U / Cmd+Option+U (View Page Source)
+    if (upperKey === "U") {
       return true;
     }
   }
   return false;
 }
 
+let shieldInitialized = false;
+
 export function initAntiInspectShield(): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || shieldInitialized) return;
+  shieldInitialized = true;
 
   // 1. Prevent Right-Click -> "Inspect" / "View Page Source" on general UI
   window.addEventListener(

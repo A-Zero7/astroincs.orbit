@@ -2,7 +2,6 @@ import type { OrbitProject } from "./projectTypes";
 import {
   computeNextBoardSeq,
   createBlankProject,
-  saveProjectToStorage,
 } from "./projectPersistence";
 import type { CircuitComponent, CircuitConnection } from "../types/circuit";
 import type { UserSketch } from "../types/firmware";
@@ -13,7 +12,6 @@ export type ProjectListener = (project: OrbitProject) => void;
 export class ProjectStore {
   private project: OrbitProject;
   private listeners: Set<ProjectListener> = new Set();
-  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.project = createBlankProject();
@@ -40,22 +38,11 @@ export class ProjectStore {
         console.error("Error in project store listener:", err);
       }
     }
-    this.scheduleAutoSave();
-  }
-
-  private scheduleAutoSave() {
-    if (this.autoSaveTimer) {
-      clearTimeout(this.autoSaveTimer);
-    }
-    this.autoSaveTimer = setTimeout(() => {
-      saveProjectToStorage(this.project);
-    }, 400);
   }
 
   public setProject(project: OrbitProject) {
     this.project = project;
     this.notify();
-    saveProjectToStorage(this.project);
   }
 
   public updateProjectName(name: string) {
