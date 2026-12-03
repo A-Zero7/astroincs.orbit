@@ -3,6 +3,8 @@ import type {
   CircuitConnection,
   ConnectionEndpoint,
 } from "../types/circuit";
+import type { Tm1637RuntimeOutput } from "./arduinoRuntime";
+import { encodeTm1637Text, type Tm1637DisplayData } from "./tm1637Font";
 
 export interface CircuitValidationIssue {
   id: string;
@@ -32,6 +34,7 @@ export interface CircuitSimulationState {
   capacitorVoltages: Record<string, number>;
   servoAngles: Record<string, number>;
   lcdOutputs: Record<string, { row1: string; row2: string }>;
+  tm1637Outputs: Record<string, Tm1637DisplayData>;
   mcuDigitalInputs: Record<string, boolean>;
   mcuAnalogInputs: Record<string, number>; // A0..A5 -> 0..1023
   buttonStates: Record<string, boolean>; // componentId -> isPressed
@@ -195,7 +198,9 @@ export function solveCircuit(
   mcuPwmValues: Record<string, number> = {},
   mcuLcdText?: { row1: string; row2: string } | undefined,
   boardPinStates: Record<string, Record<string, boolean>> = {},
-  boardPwmValues: Record<string, Record<string, number>> = {}
+  boardPwmValues: Record<string, Record<string, number>> = {},
+  mcuTm1637Output?: Tm1637RuntimeOutput | null,
+  boardTm1637Outputs: Record<string, Tm1637RuntimeOutput | null> = {}
 ): CircuitSimulationState {
   const activeLeds = new Set<string>();
   const burstLeds = new Set<string>();
@@ -214,6 +219,7 @@ export function solveCircuit(
   const capacitorVoltages: Record<string, number> = {};
   const servoAngles: Record<string, number> = {};
   const lcdOutputs: Record<string, { row1: string; row2: string }> = {};
+  const tm1637Outputs: Record<string, Tm1637DisplayData> = {};
   const mcuDigitalInputs: Record<string, boolean> = {};
   const mcuAnalogInputs: Record<string, number> = {};
   const issues: CircuitValidationIssue[] = [];
@@ -912,6 +918,10 @@ export function solveCircuit(
           }
         }
       }
+
+      if (!isSimulating || burstLeds.has(rgb.id)) {
+        rgbLedChannels[rgb.id] = { red: false, green: false, blue: false };
+      }
     });
 
   // =========================================================
@@ -1049,7 +1059,7 @@ export function solveCircuit(
         } else if (potAngle !== undefined) {
           if (isSimulating) activeServos.add(servo.id);
           servoAngles[servo.id] = potAngle;
-        } else if (userAngle !== undefined) {
+        } else if (sigReachable.size > 1 && userAngle !== undefined) {
           if (isSimulating) activeServos.add(servo.id);
           servoAngles[servo.id] = Math.max(0, Math.min(180, userAngle));
         } else if (fullReachableFromPower.has(sigKey)) {
@@ -1153,6 +1163,132 @@ export function solveCircuit(
       if (isSimulating && hasPower && hasI2C && mcuLcdText) {
         activeLcds.add(oled.id);
         lcdOutputs[oled.id] = mcuLcdText;
+      }
+    });
+
+  // =========================================================
+  // 10C. EVALUATE TM1637 4-DIGIT 7-SEGMENT CLOCK DISPLAYS
+  // =========================================================
+  components
+    .filter((c) => c.type === "tm1637")
+    .forEach((tm) => {
+      const vccKey = `${tm.id}:vcc`;
+      const gndKey = `${tm.id}:gnd`;
+      const clkKey = `${tm.id}:clk`;
+      const dioKey = `${tm.id}:dio`;
+
+      const hasReversedPolarity =
+        fullReachableFromGround.has(vccKey) && fullReachableFromPower.has(gndKey);
+      if (hasReversedPolarity) {
+        issues.push({
+          id: `tm1637-reverse-${tm.id}`,
+          type: "hazard",
+          title: `Reversed Power Polarity (${tm.name})`,
+          message: `VCC is wired to GND and GND is wired to Power on ${tm.name}. Swap VCC and GND to prevent IC damage.`,
+          componentIds: [tm.id],
+        });
+        return;
+      }
+
+      const hasPower =
+        fullReachableFromPower.has(vccKey) && fullReachableFromGround.has(gndKey);
+
+      const extractConnectedAlphaPins = (startKey: string) => {
+        const reachable = getReachablePins([startKey], fullCircuitGraph);
+        const matches: Array<{ boardId: string; pin: string }> = [];
+        reachable.forEach((node) => {
+          const sep = node.indexOf(":");
+          if (sep < 0) return;
+          const compId = node.slice(0, sep);
+          const pinId = node.slice(sep + 1);
+          const owner = components.find((c) => c.id === compId);
+          if (owner?.type !== "astronics-alpha") return;
+          if (/^D([0-9]|1[0-3])$/.test(pinId) || /^A[0-5]$/.test(pinId)) {
+            matches.push({ boardId: compId, pin: pinId });
+          }
+        });
+        return matches;
+      };
+
+      const clkTargets = extractConnectedAlphaPins(clkKey);
+      const dioTargets = extractConnectedAlphaPins(dioKey);
+      const hasClk = clkTargets.length > 0;
+      const hasDio = dioTargets.length > 0;
+
+      // Short / collision check: CLK and DIO must never share the same MCU pin or net
+      const sameSignalNet = getReachablePins([clkKey], directConductorsGraph).has(dioKey);
+      if (sameSignalNet && (hasClk || hasDio)) {
+        issues.push({
+          id: `tm1637-pin-collision-${tm.id}`,
+          type: "warning",
+          title: `TM1637 Clock/Data Pin Collision (${tm.name})`,
+          message: `CLK and DIO on ${tm.name} are connected to the same signal line. Wire CLK and DIO to two separate GPIO pins.`,
+          componentIds: [tm.id],
+        });
+        return;
+      }
+
+      if (isSimulating && (!hasPower || !hasClk || !hasDio)) {
+        const missing: string[] = [];
+        if (!fullReachableFromPower.has(vccKey)) missing.push("VCC -> 5V");
+        if (!fullReachableFromGround.has(gndKey)) missing.push("GND -> GND");
+        if (!hasClk) missing.push("CLK -> Digital GPIO");
+        if (!hasDio) missing.push("DIO -> Digital GPIO");
+        if (missing.length > 0) {
+          issues.push({
+            id: `tm1637-unwired-${tm.id}`,
+            type: "warning",
+            title: `Incomplete Wiring (${tm.name})`,
+            message: `${tm.name} requires all 4 pins connected: missing ${missing.join(", ")}.`,
+            componentIds: [tm.id],
+          });
+        }
+        return;
+      }
+
+      if (!isSimulating || !hasPower || !hasClk || !hasDio) {
+        return;
+      }
+
+      // Match against MCU board firmware TM1637 instance if declared on the connected board
+      const connectedBoardId = clkTargets[0]?.boardId ?? dioTargets[0]?.boardId;
+      const boardTmOutput =
+        (connectedBoardId && boardTm1637Outputs[connectedBoardId] !== undefined
+          ? boardTm1637Outputs[connectedBoardId]
+          : undefined) ?? mcuTm1637Output ?? null;
+
+      if (boardTmOutput) {
+        const clkMatch = clkTargets.some(
+          (t) => t.boardId === connectedBoardId && t.pin === boardTmOutput.clkPin
+        );
+        const dioMatch = dioTargets.some(
+          (t) => t.boardId === connectedBoardId && t.pin === boardTmOutput.dioPin
+        );
+        if (!clkMatch || !dioMatch) {
+          issues.push({
+            id: `tm1637-pin-mismatch-${tm.id}`,
+            type: "warning",
+            title: `TM1637 Pin Mismatch (${tm.name})`,
+            message: `Firmware expects CLK on ${boardTmOutput.clkPin} and DIO on ${boardTmOutput.dioPin}, but ${tm.name} is wired to CLK=${clkTargets[0]?.pin ?? "?"} and DIO=${dioTargets[0]?.pin ?? "?"}.`,
+            componentIds: [tm.id],
+          });
+          return;
+        }
+        activeLcds.add(tm.id);
+        tm1637Outputs[tm.id] = {
+          segments: [...boardTmOutput.segments] as [number, number, number, number],
+          colon: boardTmOutput.colon,
+          brightness: boardTmOutput.brightness,
+          text: boardTmOutput.text,
+        };
+      } else {
+        // Fallback preview when hardware is properly wired (all 4 pins) without TM1637 library calls yet
+        const previewText = String(tm.properties["displayText"] ?? "12:00");
+        const previewColon = tm.properties["colon"] !== false;
+        const previewBrightness =
+          typeof tm.properties["brightness"] === "number" ? tm.properties["brightness"] : 7;
+        activeLcds.add(tm.id);
+        tm1637Outputs[tm.id] = encodeTm1637Text(previewText, previewColon, previewBrightness);
       }
     });
 
@@ -1288,6 +1424,7 @@ export function solveCircuit(
     capacitorVoltages,
     servoAngles,
     lcdOutputs,
+    tm1637Outputs,
     mcuDigitalInputs,
     mcuAnalogInputs,
     buttonStates,

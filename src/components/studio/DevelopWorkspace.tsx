@@ -1,6 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CircuitComponent, CircuitConnection } from "../../core/types/circuit";
 import { compilerService, type CompilationDiagnostic, type CompilationResult } from "../../core/firmware/compilerService";
+import {
+  ARDUINO_LIBRARIES,
+  type ArduinoLibraryCategory,
+  type ArduinoLibrarySpec,
+  insertLibraryInclude,
+  isLibraryIncluded,
+  loadInstalledLibraryIds,
+  removeLibraryInclude,
+  saveInstalledLibraryIds,
+} from "../../core/firmware/arduinoLibraries";
 import { tokenizeCppDocument, VSCODE_COLORS, VSCODE_LIGHT_COLORS, type CodeToken } from "../../core/firmware/cppSyntaxHighlighter";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { useOptionalTheme } from "../../core/theme/ThemeContext";
@@ -12,9 +22,9 @@ import { projectStore } from "../../core/project/projectStore";
 import { analyzeCodeWiringIssues } from "../../core/circuit/codeCircuitGuidance";
 import OscilloscopeView from "./OscilloscopeView";
 import {
-  ChevronDown, ChevronRight, ChevronUp, Copy,
+  BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Copy,
   FileCode2, Maximize2, Minimize2,
-  Plus, Send, Square, Trash2,
+  Plus, Search, Send, Square, Trash2,
   X, Activity, Eye, EyeOff, Loader2, Pencil, AlertCircle
 } from "lucide-react";
 
@@ -124,6 +134,8 @@ const TEMPLATES: Template[] = [
   { id: "button", title: "Push Button & LED", meta: "Pin 2", fileName: "button_led.ino", code: `// Push Button & LED\nconst int buttonPin = 2;\nconst int ledPin = 13;\n\nvoid setup() {\n  pinMode(ledPin, OUTPUT);\n  pinMode(buttonPin, INPUT_PULLUP);\n}\n\nvoid loop() {\n  digitalWrite(ledPin, digitalRead(buttonPin) == LOW);\n}` },
   { id: "servo", title: "Servo Sweep", meta: "SG90", fileName: "servo_sweep.ino", code: `#include <Servo.h>\n\nServo myservo;\n\nvoid setup() {\n  myservo.attach(9);\n}\n\nvoid loop() {\n  for (int pos = 0; pos <= 180; pos++) {\n    myservo.write(pos);\n    delay(15);\n  }\n}` },
   { id: "ultrasonic", title: "HC-SR04 Rangefinder", meta: "Ultrasonic", fileName: "ultrasonic.ino", code: `#define TRIGGER_PIN 4\n#define ECHO_PIN 5\n\nvoid setup() {\n  pinMode(TRIGGER_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  Serial.begin(115200);\n}\n\nvoid loop() {\n  digitalWrite(TRIGGER_PIN, LOW);\n  delayMicroseconds(2);\n  digitalWrite(TRIGGER_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIGGER_PIN, LOW);\n  long duration = pulseIn(ECHO_PIN, HIGH);\n  Serial.println(duration * 0.034 / 2);\n}` },
+  { id: "tm1637", title: "TM1637 4-Digit Clock", meta: "TM1637", fileName: "tm1637_clock.ino", code: `#include <TM1637Display.h>\n\n#define CLK 2\n#define DIO 3\n\nTM1637Display display(CLK, DIO);\n\nvoid setup() {\n  display.setBrightness(7);\n}\n\nvoid loop() {\n  display.showNumberDecEx(1245, 0b01000000, true);\n  delay(1000);\n  display.showNumberDecEx(1245, 0x00, true);\n  delay(1000);\n}` },
+  { id: "measuring-scale", title: "Digital Measuring Scale", meta: "TM1637 + HC-SR04", fileName: "digital_measuring_scale.ino", code: `#include <TM1637Display.h>\n\n// Pin Definitions\n#define TRIG_PIN 9\n#define ECHO_PIN 10\n#define CLK_PIN  2\n#define DIO_PIN  3\n\nTM1637Display display(CLK_PIN, DIO_PIN);\n\n// Custom "----" pattern for out-of-range readings\nconst uint8_t OUT_OF_RANGE[] = {\n  SEG_G, SEG_G, SEG_G, SEG_G\n};\n\nvoid setup() {\n  pinMode(TRIG_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  \n  display.setBrightness(7); // Brightness: 0 (dim) to 7 (brightest)\n  display.clear();\n  \n  Serial.begin(9600); // Optional: view readings in Serial Monitor\n}\n\n// Function to get a single distance reading in cm\nlong readDistanceCM() {\n  digitalWrite(TRIG_PIN, LOW);\n  delayMicroseconds(2);\n  \n  digitalWrite(TRIG_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIG_PIN, LOW);\n  \n  // Timeout after 30ms (~500 cm max) so the code never hangs\n  long duration = pulseIn(ECHO_PIN, HIGH, 30000);\n  \n  if (duration == 0) return -1; // No echo received\n  \n  // Speed of sound = 0.0343 cm/us (divide by 2 for round trip)\n  return (duration * 0.0343) / 2;\n}\n\nvoid loop() {\n  long total = 0;\n  int validReadings = 0;\n\n  // Take 5 readings and average them for a stable display\n  for (int i = 0; i < 5; i++) {\n    long dist = readDistanceCM();\n    if (dist >= 2 && dist <= 400) {\n      total += dist;\n      validReadings++;\n    }\n    delay(20);\n  }\n\n  if (validReadings > 0) {\n    int avgDistance = total / validReadings;\n    display.showNumberDec(avgDistance, false); // Show distance in cm\n    \n    Serial.print("Distance: ");\n    Serial.print(avgDistance);\n    Serial.println(" cm");\n  } else {\n    display.setSegments(OUT_OF_RANGE); // Show "----" if too close or too far\n    Serial.println("Out of range");\n  }\n\n  delay(100);\n}` },
   { id: "telemetry", title: "Serial Telemetry", meta: "UART", fileName: "telemetry.ino", code: `void setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n  Serial.print("A0: ");\n  Serial.println(analogRead(A0));\n  delay(500);\n}` }
 ];
 
@@ -421,6 +433,11 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
   const [baudRate, setBaudRate] = useState("115200");
   const [showOutline, setShowOutline] = useState(false);
   const [showTimeline, setShowTimeline] = useState(false);
+  const [showLibraries, setShowLibraries] = useState(true);
+  const [libraryManagerOpen, setLibraryManagerOpen] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryCategory, setLibraryCategory] = useState<"all" | "circuit" | ArduinoLibraryCategory>("all");
+  const [installedLibraryIds, setInstalledLibraryIds] = useState<string[]>(() => loadInstalledLibraryIds());
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeyDialog, setApiKeyDialog] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.geminiApiKey || "");
@@ -914,10 +931,36 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
 
   useEffect(() => { serialEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [serialLogs, activeTab]);
 
-  // Synchronize sketches when a template or project is loaded
+  // Synchronize sketches when a template, imported project, or code file is loaded
   useEffect(() => {
     const handleTemplateLoaded = (e: Event) => {
-      const customEvent = e as CustomEvent<{ code: string; name?: string; fileName?: string }>;
+      const customEvent = e as CustomEvent<{
+        code: string;
+        name?: string;
+        fileName?: string;
+        sketches?: Array<{ id: string; name: string; code: string }>;
+        activeSketchId?: string;
+      }>;
+      const incomingSketches = customEvent.detail?.sketches;
+      if (Array.isArray(incomingSketches) && incomingSketches.length > 0) {
+        const mapped: SketchFile[] = incomingSketches.map((s, idx) => ({
+          id: s.id || `sketch_${idx}`,
+          name: s.name || `sketch${idx + 1}.ino`,
+          code: s.code ?? "",
+          savedAt: nowLabel(),
+        }));
+        const targetId =
+          customEvent.detail?.activeSketchId &&
+          mapped.some((s) => s.id === customEvent.detail.activeSketchId)
+            ? customEvent.detail.activeSketchId
+            : mapped[0]!.id;
+        setSketches(mapped);
+        setOpenTabIds(mapped.map((s) => s.id));
+        setActiveId(targetId);
+        setDiagnostics([]);
+        return;
+      }
+
       const newCode = customEvent.detail?.code ?? code;
       const newName = customEvent.detail?.fileName ?? fileName ?? "main.ino";
       const mainSketch: SketchFile = {
@@ -931,8 +974,40 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
       setActiveId("sketch_main");
       setDiagnostics([]);
     };
+
+    const handleImportCodeEvent = (e: Event) => {
+      const customEvent = e as CustomEvent<{ code: string; fileName?: string }>;
+      const importedCode = customEvent.detail?.code ?? "";
+      const importedName = customEvent.detail?.fileName || "imported_sketch.ino";
+      setSketches((prev) => {
+        const existing = prev.find((s) => s.name.toLowerCase() === importedName.toLowerCase());
+        if (existing) {
+          setOpenTabIds((tabs) => (tabs.includes(existing.id) ? tabs : [...tabs, existing.id]));
+          setActiveId(existing.id);
+          return prev.map((s) =>
+            s.id === existing.id ? { ...s, code: importedCode, savedAt: nowLabel() } : s
+          );
+        }
+        const next: SketchFile = {
+          id: `imported-${Date.now()}`,
+          name: importedName,
+          code: importedCode,
+          savedAt: nowLabel(),
+        };
+        setOpenTabIds((tabs) => [...tabs, next.id]);
+        setActiveId(next.id);
+        return [...prev, next];
+      });
+      setDiagnostics([]);
+      setAiResult(null);
+    };
+
     window.addEventListener("astronia:template-loaded", handleTemplateLoaded);
-    return () => window.removeEventListener("astronia:template-loaded", handleTemplateLoaded);
+    window.addEventListener("astronia:import-code", handleImportCodeEvent);
+    return () => {
+      window.removeEventListener("astronia:template-loaded", handleTemplateLoaded);
+      window.removeEventListener("astronia:import-code", handleImportCodeEvent);
+    };
   }, [code, fileName]);
 
   useEffect(() => {
@@ -982,6 +1057,129 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
     setDiagnostics([]);
     setAiResult(null);
   };
+
+  const installedLibrarySet = useMemo(() => new Set(installedLibraryIds), [installedLibraryIds]);
+
+  const circuitComponentTypes = useMemo(
+    () => new Set(allComponents.map((comp) => comp.type.toLowerCase())),
+    [allComponents]
+  );
+
+  const sidebarLibraries = useMemo(() => {
+    return ARDUINO_LIBRARIES
+      .filter((lib) => installedLibrarySet.has(lib.id))
+      .slice()
+      .sort((a, b) => {
+        const aInCircuit = a.componentTypes.some((t) => circuitComponentTypes.has(t)) ? 1 : 0;
+        const bInCircuit = b.componentTypes.some((t) => circuitComponentTypes.has(t)) ? 1 : 0;
+        if (aInCircuit !== bInCircuit) return bInCircuit - aInCircuit;
+        const aIncl = isLibraryIncluded(activeCode, a) ? 1 : 0;
+        const bIncl = isLibraryIncluded(activeCode, b) ? 1 : 0;
+        if (aIncl !== bIncl) return bIncl - aIncl;
+        return 0;
+      });
+  }, [installedLibrarySet, circuitComponentTypes, activeCode]);
+
+  const filteredManagerLibraries = useMemo(() => {
+    const q = librarySearch.trim().toLowerCase();
+    return ARDUINO_LIBRARIES.filter((lib) => {
+      if (libraryCategory === "circuit") {
+        if (!lib.componentTypes.some((t) => circuitComponentTypes.has(t))) return false;
+      } else if (libraryCategory !== "all") {
+        if (lib.category !== libraryCategory) return false;
+      }
+      if (!q) return true;
+      return (
+        lib.name.toLowerCase().includes(q) ||
+        lib.header.toLowerCase().includes(q) ||
+        lib.componentLabel.toLowerCase().includes(q) ||
+        lib.description.toLowerCase().includes(q) ||
+        lib.author.toLowerCase().includes(q) ||
+        lib.componentTypes.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [librarySearch, libraryCategory, circuitComponentTypes]);
+
+  const handleToggleLibraryInstalled = useCallback((libId: string) => {
+    setInstalledLibraryIds((prev) => {
+      const next = prev.includes(libId) ? prev.filter((id) => id !== libId) : [...prev, libId];
+      saveInstalledLibraryIds(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleLibraryInclude = useCallback((lib: ArduinoLibrarySpec) => {
+    if (!installedLibrarySet.has(lib.id)) {
+      setInstalledLibraryIds((prev) => {
+        if (prev.includes(lib.id)) return prev;
+        const next = [...prev, lib.id];
+        saveInstalledLibraryIds(next);
+        return next;
+      });
+    }
+
+    if (!active) {
+      const starter = `#include <${lib.header}>\n\nvoid setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n}\n`;
+      const newSketch: SketchFile = {
+        id: `sketch-${Date.now()}`,
+        name: "sketch.ino",
+        code: starter,
+        savedAt: nowLabel(),
+      };
+      setSketches((prev) => [...prev, newSketch]);
+      setOpenTabIds((prev) => [...prev, newSketch.id]);
+      setActiveId(newSketch.id);
+      onCodeChange(starter);
+      setLogs((prev) => [...prev, `> [Libraries] Included #include <${lib.header}> in sketch.ino`]);
+      return;
+    }
+
+    const currentlyIncluded = isLibraryIncluded(activeCode, lib);
+    const updatedCode = currentlyIncluded
+      ? removeLibraryInclude(activeCode, lib)
+      : insertLibraryInclude(activeCode, lib);
+    updateActiveCode(updatedCode, { immediate: true });
+    setLogs((prev) => [
+      ...prev,
+      currentlyIncluded
+        ? `> [Libraries] Removed #include <${lib.header}> from ${active.name}`
+        : `> [Libraries] Included #include <${lib.header}> (${lib.name} v${lib.version})`,
+    ]);
+  }, [active, activeCode, installedLibrarySet, onCodeChange, updateActiveCode]);
+
+  const handleLoadLibraryExample = useCallback((lib: ArduinoLibrarySpec) => {
+    if (!installedLibrarySet.has(lib.id)) {
+      setInstalledLibraryIds((prev) => {
+        if (prev.includes(lib.id)) return prev;
+        const next = [...prev, lib.id];
+        saveInstalledLibraryIds(next);
+        return next;
+      });
+    }
+    const names = new Set(sketches.map((s) => s.name.toLowerCase()));
+    let name = lib.exampleFileName;
+    let n = 1;
+    while (names.has(name.toLowerCase())) {
+      name = `${lib.exampleFileName.replace(/\.ino$/, "")}_${n++}.ino`;
+    }
+    const next: SketchFile = {
+      id: `lib-${lib.id}-${Date.now()}`,
+      name,
+      code: lib.exampleCode,
+      savedAt: nowLabel(),
+    };
+    setSketches((prev) => [...prev, next]);
+    setOpenTabIds((prev) => [...prev, next.id]);
+    setActiveId(next.id);
+    onCodeChange(next.code);
+    setDiagnostics([]);
+    setAiResult(null);
+    setLibraryManagerOpen(false);
+    setLogs((prev) => [
+      ...prev,
+      `> [Libraries] Loaded ${lib.name} example (${name}) with #include <${lib.header}>`,
+    ]);
+  }, [installedLibrarySet, onCodeChange, sketches]);
 
   const selectSketch = (sketch: SketchFile) => {
     // Flush current on-screen editor edits for the outgoing sketch before switching
@@ -1317,22 +1515,144 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
           <div style={{ height: 42, flex: "0 0 42px", display: "flex", alignItems: "center", padding: "0 12px", borderBottom: `1px solid ${c.line}` }}>
             <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".06em" }}>DEVELOP</span>
           </div>
-          <div data-tour="develop-sketches" style={{ padding: "13px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={sectionLabel}>SKETCHES</span><IconButton title="New sketch" onClick={createSketch}><Plus size={13} /></IconButton></div>
-          <div data-tour="develop-sketches" style={{ padding: "0 7px 10px" }}>
-            {sketches.length === 0 ? (
-              <div style={{ padding: "8px 7px", fontSize: 11, color: c.muted, fontStyle: "italic" }}>No sketches open</div>
-            ) : (
-              sketches.map(sketch => <div key={sketch.id} onClick={() => selectSketch(sketch)} style={{ height: 29, display: "flex", alignItems: "center", gap: 7, padding: "0 7px", marginBottom: 2, cursor: "pointer", border: `1px solid ${activeId === sketch.id ? c.line : "transparent"}`, borderRadius: 2, background: activeId === sketch.id ? c.activeItem : "transparent", color: c.text }}>
-                <Pencil size={12} color={activeId === sketch.id ? c.green : c.muted} /><span style={{ flex: 1, fontSize: 11, fontWeight: activeId === sketch.id ? 700 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sketch.name}</span>
-                <IconButton title="Rename sketch" onClick={e => { e.stopPropagation(); startRenameSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Pencil size={12} /></IconButton>
-                <IconButton title="Delete sketch" onClick={e => { e.stopPropagation(); deleteSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Trash2 size={12} /></IconButton>
-                {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: 2, background: c.green }} />}
-              </div>)
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+            <div data-tour="develop-sketches" style={{ padding: "13px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={sectionLabel}>SKETCHES</span><IconButton title="New sketch" onClick={createSketch}><Plus size={13} /></IconButton></div>
+            <div data-tour="develop-sketches" style={{ padding: "0 7px 10px" }}>
+              {sketches.length === 0 ? (
+                <div style={{ padding: "8px 7px", fontSize: 11, color: c.muted, fontStyle: "italic" }}>No sketches open</div>
+              ) : (
+                sketches.map(sketch => <div key={sketch.id} onClick={() => selectSketch(sketch)} style={{ height: 29, display: "flex", alignItems: "center", gap: 7, padding: "0 7px", marginBottom: 2, cursor: "pointer", border: `1px solid ${activeId === sketch.id ? c.line : "transparent"}`, borderRadius: 2, background: activeId === sketch.id ? c.activeItem : "transparent", color: c.text }}>
+                  <Pencil size={12} color={activeId === sketch.id ? c.green : c.muted} /><span style={{ flex: 1, fontSize: 11, fontWeight: activeId === sketch.id ? 700 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sketch.name}</span>
+                  <IconButton title="Rename sketch" onClick={e => { e.stopPropagation(); startRenameSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Pencil size={12} /></IconButton>
+                  <IconButton title="Delete sketch" onClick={e => { e.stopPropagation(); deleteSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Trash2 size={12} /></IconButton>
+                  {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: 2, background: c.green }} />}
+                </div>)
+              )}
+            </div>
+            <div data-tour="develop-templates" style={{ padding: "2px 12px 7px" }}><span style={sectionLabel}>TEMPLATES</span></div>
+            <div data-tour="develop-templates" style={{ padding: "0 7px 10px" }}>
+              {TEMPLATES.map(template => <button key={template.id} onClick={() => chooseTemplate(template)} style={{ width: "100%", height: 25, display: "flex", alignItems: "center", gap: 7, border: 0, background: "transparent", padding: "0 10px", color: c.text, textAlign: "left", cursor: "pointer", font: `500 11px ${FONT}` }}><FileCode2 size={13} color={c.muted} /><span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{template.title}</span><span style={{ fontSize: 10.5, color: c.muted, whiteSpace: "nowrap" }}>{template.meta}</span></button>)}
+            </div>
+
+            {/* Libraries (Arduino IDE #include) */}
+            <div data-tour="develop-libraries" style={{ borderTop: `1px solid ${c.line}`, padding: "10px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => setShowLibraries((v) => !v)}
+                style={{
+                  border: 0,
+                  background: "transparent",
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  cursor: "pointer",
+                  color: c.muted,
+                }}
+              >
+                {showLibraries ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <span style={sectionLabel}>LIBRARIES ({sidebarLibraries.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLibraryManagerOpen(true)}
+                title="Open Arduino Library Manager"
+                style={{
+                  height: 20,
+                  padding: "0 7px",
+                  border: `1px solid ${c.line}`,
+                  borderRadius: 3,
+                  background: c.editor,
+                  color: c.text,
+                  fontSize: 10,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Manage
+              </button>
+            </div>
+            {showLibraries && (
+              <div data-tour="develop-libraries" style={{ padding: "0 7px 10px" }}>
+                {sidebarLibraries.map((lib) => {
+                  const included = isLibraryIncluded(activeCode, lib);
+                  const inCircuit = lib.componentTypes.some((t) => circuitComponentTypes.has(t));
+                  return (
+                    <div
+                      key={lib.id}
+                      style={{
+                        height: 27,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "0 8px",
+                        marginBottom: 2,
+                        borderRadius: 2,
+                        border: `1px solid ${included ? c.line : "transparent"}`,
+                        background: included ? c.activeItem : "transparent",
+                      }}
+                    >
+                      <BookOpen size={12} color={included ? c.green : c.muted} style={{ flexShrink: 0 }} />
+                      <span
+                        title={`#include <${lib.header}> — ${lib.componentLabel}`}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontSize: 11,
+                          fontWeight: included ? 700 : 500,
+                          color: c.text,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {lib.header}
+                      </span>
+                      {inCircuit && (
+                        <span
+                          title={`Used by ${lib.componentLabel} in your Design workspace`}
+                          style={{
+                            fontSize: 9,
+                            fontWeight: 700,
+                            padding: "1px 4px",
+                            borderRadius: 2,
+                            border: `1px solid ${c.line}`,
+                            color: c.green,
+                            background: c.greenSoft,
+                            flexShrink: 0,
+                          }}
+                        >
+                          CIRCUIT
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLibraryInclude(lib)}
+                        title={included ? `Remove #include <${lib.header}>` : `Insert #include <${lib.header}>`}
+                        style={{
+                          height: 19,
+                          padding: "0 6px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 3,
+                          border: `1px solid ${c.line}`,
+                          borderRadius: 2,
+                          background: included ? c.greenSoft : c.editor,
+                          color: included ? c.green : c.muted,
+                          fontSize: 10,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {included ? <Check size={10} /> : <Plus size={10} />}
+                        <span>{included ? "Added" : "Include"}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-          </div>
-          <div data-tour="develop-templates" style={{ padding: "2px 12px 7px" }}><span style={sectionLabel}>TEMPLATES</span></div>
-          <div data-tour="develop-templates" style={{ padding: "0 7px", overflowY: "auto" }}>
-            {TEMPLATES.map(template => <button key={template.id} onClick={() => chooseTemplate(template)} style={{ width: "100%", height: 25, display: "flex", alignItems: "center", gap: 7, border: 0, background: "transparent", padding: "0 10px", color: c.text, textAlign: "left", cursor: "pointer", font: `500 11px ${FONT}` }}><FileCode2 size={13} color={c.muted} /><span style={{ flex: 1 }}>{template.title}</span><span style={{ fontSize: 10.5, color: c.muted, whiteSpace: "nowrap" }}>{template.meta}</span></button>)}
           </div>
           <div style={{ marginTop: "auto", borderTop: `1px solid ${c.line}` }}>
             <button onClick={() => setShowOutline(v => !v)} style={{ width: "100%", height: 32, border: 0, borderBottom: `1px solid ${c.line}`, background: "transparent", display: "flex", alignItems: "center", gap: 7, padding: "0 12px", textAlign: "left", color: c.text, cursor: "pointer", font: `600 10px ${FONT}` }}>{showOutline ? <ChevronDown size={13} /> : <ChevronRight size={13} />} OUTLINE</button>
@@ -1578,8 +1898,30 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
               </button>
             </div>
 
-            {/* Right Status + Board Selector */}
+            {/* Right Status + Include Library + Board Selector */}
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 12px", flexShrink: 0 }}>
+              <button
+                type="button"
+                data-tour="develop-include-library"
+                onClick={() => setLibraryManagerOpen(true)}
+                title="Browse component libraries and insert #include directives"
+                style={{
+                  height: 22,
+                  padding: "0 8px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  border: `1px solid ${c.line}`,
+                  borderRadius: 4,
+                  background: c.editor,
+                  color: c.text,
+                  font: `600 10.5px ${FONT}`,
+                  cursor: "pointer",
+                }}
+              >
+                <BookOpen size={11} color={c.green} />
+                <span>Include Library</span>
+              </button>
               {boards.length > 0 && (
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10, color: c.muted }}>
                   <span>Board</span>
@@ -2090,6 +2432,244 @@ const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
                 <ActionButton tone="green" onClick={saveApiKey} disabled={!apiKeyDraft.trim()}>
                   Save and Continue
                 </ActionButton>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Arduino IDE Library Manager Modal */}
+        {libraryManagerOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Arduino Library Manager"
+            onClick={() => setLibraryManagerOpen(false)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 10000,
+              background: "rgba(0, 0, 0, 0.58)",
+              display: "grid",
+              placeItems: "center",
+              padding: 16,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 680,
+                maxWidth: "95vw",
+                maxHeight: "82vh",
+                display: "flex",
+                flexDirection: "column",
+                border: `1px solid ${c.line}`,
+                borderRadius: 6,
+                background: c.panel,
+                color: c.text,
+                boxShadow: "0 12px 32px rgba(0, 0, 0, 0.45)",
+                overflow: "hidden",
+              }}
+            >
+              {/* Modal Header */}
+              <div
+                style={{
+                  padding: "14px 18px",
+                  borderBottom: `1px solid ${c.line}`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                  <BookOpen size={16} color={c.green} />
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: c.text }}>
+                      Library Manager — Component Libraries
+                    </div>
+                    <div style={{ fontSize: 11, color: c.muted }}>
+                      Include component headers into {active?.name ?? "your sketch"} just like Arduino IDE (#include &lt;...&gt;)
+                    </div>
+                  </div>
+                </div>
+                <IconButton title="Close Library Manager" onClick={() => setLibraryManagerOpen(false)}>
+                  <X size={14} />
+                </IconButton>
+              </div>
+
+              {/* Search & Category Filters */}
+              <div
+                style={{
+                  padding: "12px 18px",
+                  borderBottom: `1px solid ${c.line}`,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  background: c.bottomBg,
+                }}
+              >
+                <div style={{ position: "relative" }}>
+                  <Search
+                    size={13}
+                    color={c.muted}
+                    style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}
+                  />
+                  <input
+                    type="text"
+                    value={librarySearch}
+                    onChange={(e) => setLibrarySearch(e.target.value)}
+                    placeholder="Filter libraries (e.g. TM1637Display, 7-segment, Servo, OLED, DHT, Keypad...)"
+                    autoFocus
+                    style={{
+                      width: "100%",
+                      boxSizing: "border-box",
+                      height: 32,
+                      padding: "0 10px 0 30px",
+                      border: `1px solid ${c.line}`,
+                      borderRadius: 4,
+                      background: c.editor,
+                      color: c.text,
+                      font: `11.5px ${FONT}`,
+                      outline: "none",
+                    }}
+                  />
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {(
+                    [
+                      { key: "all", label: `All (${ARDUINO_LIBRARIES.length})` },
+                      { key: "circuit", label: "In Your Circuit" },
+                      { key: "Displays", label: "Displays" },
+                      { key: "Sensors", label: "Sensors" },
+                      { key: "Actuators & Motors", label: "Actuators" },
+                      { key: "Inputs", label: "Inputs" },
+                      { key: "Communication & Core", label: "Core / Bus" },
+                    ] as const
+                  ).map((cat) => {
+                    const activeCat = libraryCategory === cat.key;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => setLibraryCategory(cat.key)}
+                        style={{
+                          height: 24,
+                          padding: "0 9px",
+                          border: `1px solid ${activeCat ? c.green : c.line}`,
+                          borderRadius: 4,
+                          background: activeCat ? c.greenSoft : c.editor,
+                          color: activeCat ? c.green : c.muted,
+                          font: `600 10.5px ${FONT}`,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Library List */}
+              <div style={{ flex: 1, minHeight: 220, overflowY: "auto", padding: "12px 18px", display: "flex", flexDirection: "column", gap: 10 }}>
+                {filteredManagerLibraries.length === 0 ? (
+                  <div style={{ padding: "28px 12px", textAlign: "center", fontSize: 12, color: c.muted }}>
+                    No libraries matched your filter. Try &ldquo;All&rdquo; or search by component name.
+                  </div>
+                ) : (
+                  filteredManagerLibraries.map((lib) => {
+                    const installed = installedLibrarySet.has(lib.id);
+                    const included = isLibraryIncluded(activeCode, lib);
+                    const inCircuit = lib.componentTypes.some((t) => circuitComponentTypes.has(t));
+                    return (
+                      <div
+                        key={lib.id}
+                        style={{
+                          border: `1px solid ${included ? c.green : c.line}`,
+                          borderRadius: 4,
+                          background: c.editor,
+                          padding: "11px 13px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: c.text }}>{lib.name}</span>
+                              <span style={{ fontSize: 10.5, fontFamily: MONO, color: c.muted, fontVariantNumeric: "tabular-nums" }}>
+                                v{lib.version}
+                              </span>
+                              <span style={{ fontSize: 10.5, color: c.muted }}>by {lib.author}</span>
+                              {inCircuit && (
+                                <span
+                                  style={{
+                                    fontSize: 9.5,
+                                    fontWeight: 700,
+                                    padding: "1px 5px",
+                                    borderRadius: 3,
+                                    border: `1px solid ${c.line}`,
+                                    background: c.greenSoft,
+                                    color: c.green,
+                                  }}
+                                >
+                                  MATCHES CIRCUIT
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11, color: c.muted, marginTop: 3, lineHeight: 1.45 }}>
+                              {lib.description}
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                            <ActionButton
+                              tone={included ? "neutral" : "green"}
+                              onClick={() => handleToggleLibraryInclude(lib)}
+                              style={{ height: 27, padding: "0 10px", fontSize: 11 }}
+                            >
+                              {included ? "✓ Included" : "+ #include"}
+                            </ActionButton>
+                            <ActionButton
+                              tone="outline"
+                              onClick={() => handleLoadLibraryExample(lib)}
+                              style={{ height: 27, padding: "0 10px", fontSize: 11 }}
+                            >
+                              Example
+                            </ActionButton>
+                            <ActionButton
+                              tone="outline"
+                              onClick={() => handleToggleLibraryInstalled(lib.id)}
+                              title={installed ? "Uninstall from workspace library list" : "Install library to workspace"}
+                              style={{ height: 27, padding: "0 8px", fontSize: 10.5 }}
+                            >
+                              {installed ? "Installed" : "Install"}
+                            </ActionButton>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", paddingTop: 4, borderTop: `1px solid ${c.line}` }}>
+                          <code
+                            style={{
+                              fontFamily: MONO,
+                              fontSize: 10.5,
+                              color: c.code,
+                              background: c.chip,
+                              padding: "2px 6px",
+                              borderRadius: 3,
+                              border: `1px solid ${c.line}`,
+                            }}
+                          >
+                            #include &lt;{lib.header}&gt;
+                          </code>
+                          <span style={{ fontSize: 10.5, color: c.muted, fontVariantNumeric: "tabular-nums" }}>
+                            Hardware: {lib.componentLabel} · ~{lib.flashFootprint} B Flash
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>

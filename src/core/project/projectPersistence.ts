@@ -294,21 +294,42 @@ export function migrateProject(raw: any): OrbitProject {
     };
   }
 
-  // Migrate from unversioned or v1 project structure
-  const blank = createBlankProject(raw.name || "Imported Project");
-  if (Array.isArray(raw.components)) {
-    blank.circuit.components = raw.components;
-  }
-  if (Array.isArray(raw.connections)) {
-    blank.circuit.connections = raw.connections;
-  }
-  if (typeof raw.code === "string" && blank.firmware.sketches[0]) {
+  // Migrate from partial, unversioned, or circuit-only JSON structure
+  const rawName =
+    (typeof raw.name === "string" && raw.name.trim()) ||
+    (typeof raw.metadata?.name === "string" && raw.metadata.name.trim()) ||
+    "Imported Project";
+  const blank = createBlankProject(rawName);
+  const resolvedComponents = Array.isArray(raw.circuit?.components)
+    ? raw.circuit.components
+    : Array.isArray(raw.components)
+    ? raw.components
+    : [];
+  const resolvedConnections = Array.isArray(raw.circuit?.connections)
+    ? raw.circuit.connections
+    : Array.isArray(raw.connections)
+    ? raw.connections
+    : [];
+  blank.circuit.components = resolvedComponents;
+  blank.circuit.connections = resolvedConnections;
+
+  if (Array.isArray(raw.firmware?.sketches) && raw.firmware.sketches.length > 0) {
+    blank.firmware.sketches = raw.firmware.sketches;
+    blank.firmware.activeSketchId = raw.firmware.activeSketchId || raw.firmware.sketches[0].id;
+  } else if (typeof raw.code === "string" && blank.firmware.sketches[0]) {
     blank.firmware.sketches[0].code = raw.code;
+  }
+
+  if (raw.boardConfig && typeof raw.boardConfig === "object") {
+    blank.boardConfig = { ...blank.boardConfig, ...raw.boardConfig };
   }
   if (raw.boardFirmware && typeof raw.boardFirmware === "object") {
     blank.boardFirmware = { ...raw.boardFirmware };
   }
-  const fallbackCode = blank.firmware.sketches[0]?.code ?? "";
+  const fallbackCode =
+    blank.firmware.sketches.find((s) => s.id === blank.firmware.activeSketchId)?.code ??
+    blank.firmware.sketches[0]?.code ??
+    "";
   for (const c of blank.circuit.components) {
     if (c.type === "astronics-alpha" && blank.boardFirmware && blank.boardFirmware[c.id] === undefined) {
       blank.boardFirmware[c.id] = fallbackCode;
@@ -318,11 +339,20 @@ export function migrateProject(raw: any): OrbitProject {
     blank.circuit.components,
     typeof raw.nextBoardSeq === "number" ? raw.nextBoardSeq : 1
   );
-  if (Array.isArray(raw.flowNodes)) {
-    blank.nodeFlow.nodes = raw.flowNodes;
-  }
-  if (Array.isArray(raw.flowEdges)) {
-    blank.nodeFlow.edges = raw.flowEdges;
+  if (raw.nodeFlow && typeof raw.nodeFlow === "object") {
+    blank.nodeFlow = {
+      nodes: Array.isArray(raw.nodeFlow.nodes) ? raw.nodeFlow.nodes : [],
+      edges: Array.isArray(raw.nodeFlow.edges) ? raw.nodeFlow.edges : [],
+      generatedCode: typeof raw.nodeFlow.generatedCode === "string" ? raw.nodeFlow.generatedCode : "",
+      isStale: Boolean(raw.nodeFlow.isStale),
+    };
+  } else {
+    if (Array.isArray(raw.flowNodes)) {
+      blank.nodeFlow.nodes = raw.flowNodes;
+    }
+    if (Array.isArray(raw.flowEdges)) {
+      blank.nodeFlow.edges = raw.flowEdges;
+    }
   }
 
   return blank;
@@ -379,6 +409,25 @@ export function loadProjectFromStorage(): OrbitProject {
 
 export function exportProjectToJson(project: OrbitProject): string {
   return JSON.stringify(project, null, 2);
+}
+
+export function exportCircuitOnlyToJson(
+  name: string,
+  components: OrbitProject["circuit"]["components"],
+  connections: OrbitProject["circuit"]["connections"]
+): string {
+  return JSON.stringify(
+    {
+      name,
+      workspace: "design",
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      components,
+      connections,
+      updatedAt: Date.now(),
+    },
+    null,
+    2
+  );
 }
 
 export function importProjectFromJson(jsonString: string): { project: OrbitProject; error?: string } {

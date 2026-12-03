@@ -16,6 +16,8 @@ RUN curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/inst
       | BINDIR=/usr/local/bin sh -s 1.1.1 \
  && arduino-cli core update-index \
  && arduino-cli core install arduino:avr \
+ && arduino-cli lib update-index \
+ && arduino-cli lib install "TM1637" "Servo" "LiquidCrystal" "LiquidCrystal I2C" "Adafruit SSD1306" "Adafruit GFX Library" "DHT sensor library" "Keypad" "NewPing" \
  && chown -R node:node /opt/arduino
 
 WORKDIR /app

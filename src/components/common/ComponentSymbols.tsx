@@ -373,6 +373,33 @@ export const renderComponentSymbol = (
         </svg>
       );
 
+    case "tm1637":
+    case "7-segment":
+    case "seven-segment":
+    case "3642bh":
+      return (
+        <svg viewBox="0 0 64 64" className={className} fill="none">
+          <rect x="6" y="18" width="46" height="28" rx="2.5" fill={fillBg} stroke={color} strokeWidth="2.2" />
+          <rect x="11" y="22" width="36" height="20" rx="1" fill={fillHighlight} stroke={color} strokeOpacity="0.55" strokeWidth="1.2" />
+          <text
+            x="29"
+            y="35"
+            fill={color}
+            fontSize="11.5"
+            fontFamily="monospace"
+            fontWeight="800"
+            textAnchor="middle"
+            letterSpacing="0.5"
+          >
+            88:88
+          </text>
+          <line x1="52" y1="23" x2="59" y2="23" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="52" y1="29" x2="59" y2="29" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="52" y1="35" x2="59" y2="35" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="52" y1="41" x2="59" y2="41" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 64 64" className={className} fill="none">

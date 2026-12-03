@@ -21,7 +21,13 @@ import { useTheme } from "./core/theme/ThemeContext";
 import { useSettings } from "./core/settings/SettingsContext";
 import SettingsModal from "./components/studio/SettingsModal";
 import { PROJECT_PRESETS } from "./core/templates/projectTemplates";
-import { importProjectFromJson, exportProjectToJson } from "./core/project/projectPersistence";
+import {
+  importProjectFromJson,
+  exportProjectToJson,
+  exportCircuitOnlyToJson,
+  saveProjectToStorage,
+} from "./core/project/projectPersistence";
+import { saveProjectEntryToStorage } from "./core/project/savedProjectsStore";
 import type { OrbitProject } from "./core/project/projectTypes";
 import { cinematicAudio } from "./core/audio/cinematicLaunchAudio";
 import { orbitTour } from "./tour";
@@ -60,6 +66,12 @@ function getDefaultProperties(type: string): Record<string, string | number | bo
         textRow2: "OLED 128x64",
         textRow3: "System: Online",
         textColor: "cyan",
+      };
+    case "tm1637":
+      return {
+        displayText: "12:00",
+        colon: true,
+        brightness: 7,
       };
     case "pir-sensor":
       return { motionDetected: false };
@@ -167,6 +179,8 @@ export default function App() {
   const [mcuPinStates, setMcuPinStates] = useState<Record<string, boolean>>({});
   const [mcuPwmValues, setMcuPwmValues] = useState<Record<string, number>>({});
   const [mcuLcdText, setMcuLcdText] = useState<{ row1: string; row2: string } | null>(null);
+  const [mcuTm1637Output, setMcuTm1637Output] = useState<import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null>(null);
+  const [boardTm1637Outputs, setBoardTm1637Outputs] = useState<Record<string, import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null>>({});
   const [activeSketchPins, setActiveSketchPins] = useState<string[]>([]);
   const [serialLogs, setSerialLogs] = useState<string[]>([
     "[Boot] ORBIT Hardware Core initialized.",
@@ -267,6 +281,40 @@ function areLcdEqual(
   return a.row1 === b.row1 && a.row2 === b.row2;
 }
 
+function areTm1637Equal(
+  a: import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null,
+  b: import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.clkPin === b.clkPin &&
+    a.dioPin === b.dioPin &&
+    a.colon === b.colon &&
+    a.brightness === b.brightness &&
+    a.text === b.text &&
+    a.segments[0] === b.segments[0] &&
+    a.segments[1] === b.segments[1] &&
+    a.segments[2] === b.segments[2] &&
+    a.segments[3] === b.segments[3]
+  );
+}
+
+function areTm1637MapsEqual(
+  a: Record<string, import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null>,
+  b: Record<string, import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null>
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i++) {
+    const k = aKeys[i]!;
+    if (!areTm1637Equal(a[k] ?? null, b[k] ?? null)) return false;
+  }
+  return true;
+}
+
   // Subscribe to Unified RuntimeController (single authoritative simulation pipeline)
   useEffect(() => {
     const unsubRuntime = runtimeController.addEventListener((event) => {
@@ -279,18 +327,23 @@ function areLcdEqual(
         if (bStates) {
           const nextPins: Record<string, Record<string, boolean>> = {};
           const nextPwms: Record<string, Record<string, number>> = {};
+          const nextTm1637s: Record<string, import("./core/simulation/arduinoRuntime").Tm1637RuntimeOutput | null> = {};
           for (const [bId, bState] of Object.entries(bStates)) {
             nextPins[bId] = bState.digitalOutputs;
             nextPwms[bId] = bState.pwmOutputs;
+            nextTm1637s[bId] = bState.tm1637Output ?? null;
           }
           setBoardPinStates((prev) => (areNestedMapsEqual(prev, nextPins) ? prev : nextPins));
           setBoardPwmValues((prev) => (areNestedMapsEqual(prev, nextPwms) ? prev : nextPwms));
+          setBoardTm1637Outputs((prev) => (areTm1637MapsEqual(prev, nextTm1637s) ? prev : nextTm1637s));
           const focusState = (focusId && bStates[focusId]) || Object.values(bStates)[0];
           if (focusState) {
             setMcuPinStates((prev) => (areFlatMapsEqual(prev, focusState.digitalOutputs) ? prev : focusState.digitalOutputs));
             setMcuPwmValues((prev) => (areFlatMapsEqual(prev, focusState.pwmOutputs) ? prev : focusState.pwmOutputs));
             const nextLcd = focusState.lcdText ?? null;
             setMcuLcdText((prev) => (areLcdEqual(prev, nextLcd) ? prev : nextLcd));
+            const nextTm = focusState.tm1637Output ?? null;
+            setMcuTm1637Output((prev) => (areTm1637Equal(prev, nextTm) ? prev : nextTm));
             setActiveSketchPins((prev) => (areStringArraysEqual(prev, focusState.activePins) ? prev : focusState.activePins));
             return;
           }
@@ -299,6 +352,8 @@ function areLcdEqual(
         setMcuPwmValues((prev) => (areFlatMapsEqual(prev, fw.pwmOutputs) ? prev : fw.pwmOutputs));
         const nextLcd = fw.lcdText ?? null;
         setMcuLcdText((prev) => (areLcdEqual(prev, nextLcd) ? prev : nextLcd));
+        const nextTm = fw.tm1637Output ?? null;
+        setMcuTm1637Output((prev) => (areTm1637Equal(prev, nextTm) ? prev : nextTm));
         if (Array.isArray(event.payload.activePins)) {
           const nextActivePins = event.payload.activePins;
           setActiveSketchPins((prev) => (areStringArraysEqual(prev, nextActivePins) ? prev : nextActivePins));
@@ -310,6 +365,8 @@ function areLcdEqual(
           setMcuPinStates({});
           setMcuPwmValues({});
           setMcuLcdText(null);
+          setMcuTm1637Output(null);
+          setBoardTm1637Outputs({});
           setActiveSketchPins([]);
           setIsSimulating(false);
         } else if (event.state === "ERROR") {
@@ -360,9 +417,23 @@ function areLcdEqual(
       mcuPwmValues,
       mcuLcdText ?? undefined,
       boardPinStates,
-      boardPwmValues
+      boardPwmValues,
+      mcuTm1637Output,
+      boardTm1637Outputs
     );
-  }, [components, connections, buttonStates, isSimulating, mcuPinStates, mcuPwmValues, mcuLcdText, boardPinStates, boardPwmValues]);
+  }, [
+    components,
+    connections,
+    buttonStates,
+    isSimulating,
+    mcuPinStates,
+    mcuPwmValues,
+    mcuLcdText,
+    boardPinStates,
+    boardPwmValues,
+    mcuTm1637Output,
+    boardTm1637Outputs,
+  ]);
 
   // Pause on error when hazard or short circuit detected
   useEffect(() => {
@@ -403,8 +474,9 @@ function areLcdEqual(
     const interval = setInterval(() => {
       try {
         projectStore.updateCircuit(componentsRef.current, connectionsRef.current);
+        saveProjectToStorage(projectStore.getProject());
         const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        setAutoSaveNotification(`saved at ${timeStr}`);
+        setAutoSaveNotification(`Auto-saved at ${timeStr}`);
       } catch (err) {
         console.error("Auto-save failed:", err);
       }
@@ -783,10 +855,34 @@ function areLcdEqual(
   const fileHandleRef = useRef<any>(null);
   const directoryHandleRef = useRef<any>(null);
 
-  // Direct Save into System (via File System Access API or direct download)
-  // Saves all files (Design circuit.json, Develop *.ino sketches, and Explore 3D workspace.json) in the same folder, similar to VS Code
-  const handleSaveToSystem = useCallback(async () => {
+  const notifyStatus = useCallback((message: string, durationMs = 3500) => {
+    setAutoSaveNotification(message);
+    setTimeout(() => setAutoSaveNotification(null), durationMs);
+  }, []);
+
+  const persistWorkspaceProjectSnapshot = useCallback((): {
+    project: OrbitProject;
+    sanitizedBaseName: string;
+    jsonContent: string;
+  } => {
     const currentProj = projectStore.getProject();
+    const latestCode = codeRef.current ?? code;
+    const latestSketches =
+      currentProj.firmware.sketches && currentProj.firmware.sketches.length > 0
+        ? currentProj.firmware.sketches.map((s) =>
+            s.name === activeFileName || s.id === currentProj.firmware.activeSketchId
+              ? { ...s, code: latestCode, updatedAt: Date.now() }
+              : s
+          )
+        : [
+            {
+              id: currentProj.firmware.activeSketchId || "sketch_main",
+              name: activeFileName || "main.ino",
+              code: latestCode,
+              updatedAt: Date.now(),
+            },
+          ];
+
     const updatedProject: OrbitProject = {
       ...currentProj,
       name: projectName,
@@ -796,21 +892,7 @@ function areLcdEqual(
       },
       firmware: {
         ...currentProj.firmware,
-        sketches:
-          currentProj.firmware.sketches && currentProj.firmware.sketches.length > 0
-            ? currentProj.firmware.sketches.map((s) =>
-              s.name === activeFileName || s.id === currentProj.firmware.activeSketchId
-                ? { ...s, code, updatedAt: Date.now() }
-                : s
-            )
-            : [
-              {
-                id: currentProj.firmware.activeSketchId || "sketch_main",
-                name: activeFileName || "main.ino",
-                code: code,
-                updatedAt: Date.now(),
-              },
-            ],
+        sketches: latestSketches,
       },
       metadata: {
         ...currentProj.metadata,
@@ -819,148 +901,296 @@ function areLcdEqual(
       },
     };
 
+    projectStore.setProject(updatedProject);
+    saveProjectToStorage(updatedProject);
+    saveProjectEntryToStorage({
+      id: updatedProject.id,
+      name: projectName || "Untitled Project",
+      updatedAt: Date.now(),
+      description: `${componentsRef.current.length} components, ${connectionsRef.current.length} wires`,
+      badge: "SAVED PROJECT",
+      componentCount: componentsRef.current.length,
+      wireCount: connectionsRef.current.length,
+      components: componentsRef.current,
+      connections: connectionsRef.current,
+      code: latestCode,
+      boardFirmware: updatedProject.boardFirmware,
+      nextBoardSeq: updatedProject.nextBoardSeq,
+    });
+
     const sanitizedBaseName =
       projectName
         .trim()
         .replace(/[/\\?%*:|"<>]/g, "-")
         .replace(/\s+/g, "_") || "ORBIT_Project";
 
-    const defaultFileName = `${sanitizedBaseName}.orbit`;
-    const jsonContent = exportProjectToJson(updatedProject);
+    return {
+      project: updatedProject,
+      sanitizedBaseName,
+      jsonContent: exportProjectToJson(updatedProject),
+    };
+  }, [projectName, code, activeFileName]);
 
-    // 1. Try modern File System Access Directory Picker (Saves all files into the same folder, similar to VS Code)
-    if ("showDirectoryPicker" in window) {
-      try {
-        let dirHandle = directoryHandleRef.current;
-        if (!dirHandle) {
-          dirHandle = await (window as any).showDirectoryPicker({
-            mode: "readwrite",
-          });
-          directoryHandleRef.current = dirHandle;
-        }
+  const downloadBlobFile = useCallback((filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
 
-        const writeToFile = async (filename: string, data: string) => {
-          const file = await dirHandle.getFileHandle(filename, { create: true });
-          const writable = await file.createWritable();
-          await writable.write(data);
+  const saveContentWithPickerOrDownload = useCallback(
+    async (
+      suggestedName: string,
+      content: string,
+      mimeType: string,
+      pickerTypes: Array<{ description: string; accept: Record<string, string[]> }>,
+      existingHandle?: any
+    ): Promise<{ status: "saved" | "cancelled"; fileName: string; handle?: any }> => {
+      if (existingHandle) {
+        try {
+          const writable = await existingHandle.createWritable();
+          await writable.write(content);
           await writable.close();
-        };
-
-        // 1. Design Workspace: 2D Circuit Schematic & Connections (circuit.json)
-        const circuitData = {
-          name: projectName,
-          workspace: "design",
-          components: componentsRef.current,
-          connections: connectionsRef.current,
-          updatedAt: Date.now(),
-        };
-        await writeToFile("circuit.json", JSON.stringify(circuitData, null, 2));
-
-        // 2. Develop Workspace: Firmware C++ Code Files (*.ino / *.cpp)
-        const allSketches = updatedProject.firmware.sketches;
-        for (const sk of allSketches) {
-          const skName = sk.name.endsWith(".ino") || sk.name.endsWith(".cpp") ? sk.name : `${sk.name}.ino`;
-          await writeToFile(skName, sk.code);
+          return { status: "saved", fileName: existingHandle.name, handle: existingHandle };
+        } catch {
+          // Existing handle lost permission; fall through to picker/download
         }
-
-        // 3. 3D Digital Twin & Studio Workspace Configuration (workspace.json)
-        const workspaceConfig = {
-          projectName,
-          activeWorkspace,
-          explore3D: {
-            turntable: isTurntableActive,
-            theme: isDark ? "dark" : "studio",
-            boardName: "ASTRONICS ALPHA",
-          },
-          updatedAt: Date.now(),
-        };
-        await writeToFile("workspace.json", JSON.stringify(workspaceConfig, null, 2));
-
-        // 4. Unified Project Manifest (<projectName>.orbit)
-        await writeToFile(defaultFileName, jsonContent);
-
-        if (dirHandle.name && projectName === "Untitled Project") {
-          setProjectName(dirHandle.name);
-        }
-
-        setAutoSaveNotification(`Saved all files to folder: ${dirHandle.name}`);
-        setTimeout(() => setAutoSaveNotification(null), 4000);
-        return;
-      } catch (err: any) {
-        if (err.name === "AbortError") {
-          return;
-        }
-        console.warn("Directory save failed, falling back to file picker:", err);
       }
-    }
 
-    // 2. Fallback: Try single file picker via showSaveFilePicker
-    if ("showSaveFilePicker" in window) {
-      try {
-        let handle = fileHandleRef.current;
-        if (!handle) {
-          handle = await (window as any).showSaveFilePicker({
-            suggestedName: defaultFileName,
-            types: [
-              {
-                description: "ORBIT Project (*.orbit, *.astronia)",
-                accept: { "application/json": [".orbit", ".astronia", ".circuit", ".json"] },
-              },
-              {
-                description: "Arduino Firmware Sketch (*.ino)",
-                accept: { "text/plain": [".ino", ".cpp"] },
-              },
-            ],
+      if ("showSaveFilePicker" in window) {
+        try {
+          const handle = await (window as any).showSaveFilePicker({
+            suggestedName,
+            types: pickerTypes,
           });
-          fileHandleRef.current = handle;
+          const writable = await handle.createWritable();
+          await writable.write(content);
+          await writable.close();
+          return { status: "saved", fileName: handle.name, handle };
+        } catch (err: any) {
+          if (err?.name === "AbortError") {
+            return { status: "cancelled", fileName: suggestedName };
+          }
+          console.warn("showSaveFilePicker failed, using direct download:", err);
         }
+      }
 
-        const isSketch =
-          handle.name.toLowerCase().endsWith(".ino") ||
-          handle.name.toLowerCase().endsWith(".cpp");
-        const contentToWrite = isSketch ? code : jsonContent;
+      downloadBlobFile(suggestedName, content, mimeType);
+      return { status: "saved", fileName: suggestedName };
+    },
+    [downloadBlobFile]
+  );
 
-        const writable = await handle.createWritable();
-        await writable.write(contentToWrite);
+  const writeAllWorkspaceFilesToDirectory = useCallback(
+    async (dirHandle: any, updatedProject: OrbitProject, sanitizedBaseName: string, jsonContent: string) => {
+      const writeToFile = async (filename: string, data: string) => {
+        const file = await dirHandle.getFileHandle(filename, { create: true });
+        const writable = await file.createWritable();
+        await writable.write(data);
         await writable.close();
+      };
 
-        const cleanSavedName = handle.name.replace(/\.(orbit|astronia|circuit|json|ino|cpp)$/i, "");
-        if (cleanSavedName && !isSketch) {
-          setProjectName(cleanSavedName);
-        }
+      await writeToFile(
+        "circuit.json",
+        exportCircuitOnlyToJson(projectName, componentsRef.current, connectionsRef.current)
+      );
 
-        setAutoSaveNotification(`Saved directly to system: ${handle.name}`);
-        setTimeout(() => setAutoSaveNotification(null), 3500);
+      for (const sk of updatedProject.firmware.sketches) {
+        const skName = sk.name.endsWith(".ino") || sk.name.endsWith(".cpp") ? sk.name : `${sk.name}.ino`;
+        await writeToFile(skName, sk.code);
+      }
+
+      await writeToFile(
+        "workspace.json",
+        JSON.stringify(
+          {
+            projectName,
+            activeWorkspace,
+            explore3D: {
+              turntable: isTurntableActive,
+              theme: isDark ? "dark" : "studio",
+              boardName: "ASTRONICS ALPHA",
+            },
+            updatedAt: Date.now(),
+          },
+          null,
+          2
+        )
+      );
+
+      await writeToFile(`${sanitizedBaseName}.orbit`, jsonContent);
+    },
+    [projectName, activeWorkspace, isTurntableActive, isDark]
+  );
+
+  // Save Button & Ctrl+S:
+  // Always persists workspace & Recents immediately, updates any bound handle, or saves/exports .orbit file cleanly.
+  const handleSaveToSystem = useCallback(async () => {
+    const { project: updatedProject, sanitizedBaseName, jsonContent } = persistWorkspaceProjectSnapshot();
+    const defaultFileName = `${sanitizedBaseName}.orbit`;
+
+    if (directoryHandleRef.current) {
+      try {
+        await writeAllWorkspaceFilesToDirectory(
+          directoryHandleRef.current,
+          updatedProject,
+          sanitizedBaseName,
+          jsonContent
+        );
+        notifyStatus(`Saved project & folder: ${directoryHandleRef.current.name}`);
         return;
       } catch (err: any) {
-        if (err.name === "AbortError") {
-          // User clicked Cancel in the system file dialog
+        if (err?.name === "AbortError") {
+          notifyStatus(`Saved "${projectName}" to workspace`);
           return;
         }
-        console.warn("Native showSaveFilePicker failed, falling back to download:", err);
+        directoryHandleRef.current = null;
       }
     }
 
-    // 3. Cross-browser fallback: Direct download to system
-    try {
-      const blob = new Blob([jsonContent], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = defaultFileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+    const activeHandle = fileHandleRef.current;
+    const isBoundSketch =
+      Boolean(activeHandle?.name) &&
+      (activeHandle.name.toLowerCase().endsWith(".ino") ||
+        activeHandle.name.toLowerCase().endsWith(".cpp"));
+    const contentToWrite = isBoundSketch ? (codeRef.current ?? code) : jsonContent;
 
-      setAutoSaveNotification(`Saved to system: ${defaultFileName}`);
-      setTimeout(() => setAutoSaveNotification(null), 3500);
-    } catch (fallbackErr) {
-      console.error("Save to system failed:", fallbackErr);
-      setAutoSaveNotification("Failed to save project to system");
-      setTimeout(() => setAutoSaveNotification(null), 3500);
+    try {
+      const result = await saveContentWithPickerOrDownload(
+        defaultFileName,
+        contentToWrite,
+        "application/json;charset=utf-8",
+        [
+          {
+            description: "ORBIT Project (*.orbit, *.json)",
+            accept: { "application/json": [".orbit", ".astronia", ".circuit", ".json"] },
+          },
+          {
+            description: "Arduino Firmware Sketch (*.ino)",
+            accept: { "text/plain": [".ino", ".cpp"] },
+          },
+        ],
+        activeHandle
+      );
+
+      if (result.status === "cancelled") {
+        notifyStatus(`Saved "${projectName}" to workspace & Recents`);
+        return;
+      }
+
+      if (result.handle) {
+        fileHandleRef.current = result.handle;
+      }
+      const cleanSavedName = result.fileName.replace(/\.(orbit|astronia|circuit|json|ino|cpp)$/i, "");
+      if (cleanSavedName && !isBoundSketch && projectName === "Untitled Project") {
+        setProjectName(cleanSavedName);
+      }
+      notifyStatus(`Saved: ${result.fileName}`);
+    } catch (err) {
+      console.error("Save failed:", err);
+      notifyStatus(`Saved "${projectName}" to workspace (file download blocked)`);
     }
-  }, [projectName, code, activeFileName, activeWorkspace, isTurntableActive, isDark]);
+  }, [
+    persistWorkspaceProjectSnapshot,
+    writeAllWorkspaceFilesToDirectory,
+    saveContentWithPickerOrDownload,
+    code,
+    projectName,
+    notifyStatus,
+  ]);
+
+  const handleExportProject = useCallback(async () => {
+    const { sanitizedBaseName, jsonContent } = persistWorkspaceProjectSnapshot();
+    const res = await saveContentWithPickerOrDownload(
+      `${sanitizedBaseName}.orbit`,
+      jsonContent,
+      "application/json;charset=utf-8",
+      [
+        {
+          description: "ORBIT Project (*.orbit, *.json)",
+          accept: { "application/json": [".orbit", ".astronia", ".json"] },
+        },
+      ]
+    );
+    if (res.status === "saved") {
+      notifyStatus(`Exported project: ${res.fileName}`);
+    }
+  }, [persistWorkspaceProjectSnapshot, saveContentWithPickerOrDownload, notifyStatus]);
+
+  const handleExportCircuit = useCallback(async () => {
+    const { sanitizedBaseName } = persistWorkspaceProjectSnapshot();
+    const circuitJson = exportCircuitOnlyToJson(
+      projectName,
+      componentsRef.current,
+      connectionsRef.current
+    );
+    const res = await saveContentWithPickerOrDownload(
+      `${sanitizedBaseName}.circuit.json`,
+      circuitJson,
+      "application/json;charset=utf-8",
+      [
+        {
+          description: "Circuit Schematic JSON (*.circuit.json, *.json)",
+          accept: { "application/json": [".circuit", ".json"] },
+        },
+      ]
+    );
+    if (res.status === "saved") {
+      notifyStatus(`Exported circuit: ${res.fileName}`);
+    }
+  }, [persistWorkspaceProjectSnapshot, projectName, saveContentWithPickerOrDownload, notifyStatus]);
+
+  const handleExportSketch = useCallback(async () => {
+    const { project: updatedProject } = persistWorkspaceProjectSnapshot();
+    const activeSketch =
+      updatedProject.firmware.sketches.find((s) => s.id === updatedProject.firmware.activeSketchId) ||
+      updatedProject.firmware.sketches[0];
+    const sketchNameRaw = activeSketch?.name || activeFileName || "sketch.ino";
+    const sketchFileName =
+      sketchNameRaw.endsWith(".ino") || sketchNameRaw.endsWith(".cpp")
+        ? sketchNameRaw
+        : `${sketchNameRaw}.ino`;
+    const sketchCode = activeSketch?.code ?? codeRef.current ?? code;
+    const res = await saveContentWithPickerOrDownload(
+      sketchFileName,
+      sketchCode,
+      "text/plain;charset=utf-8",
+      [
+        {
+          description: "Arduino Sketch (*.ino, *.cpp)",
+          accept: { "text/plain": [".ino", ".cpp", ".c", ".h"] },
+        },
+      ]
+    );
+    if (res.status === "saved") {
+      notifyStatus(`Exported sketch: ${res.fileName}`);
+    }
+  }, [persistWorkspaceProjectSnapshot, activeFileName, code, saveContentWithPickerOrDownload, notifyStatus]);
+
+  const handleExportFolder = useCallback(async () => {
+    const { project: updatedProject, sanitizedBaseName, jsonContent } = persistWorkspaceProjectSnapshot();
+    if (!("showDirectoryPicker" in window)) {
+      downloadBlobFile(`${sanitizedBaseName}.orbit`, jsonContent, "application/json;charset=utf-8");
+      notifyStatus(`Downloaded ${sanitizedBaseName}.orbit (folder picker unavailable)`);
+      return;
+    }
+    try {
+      const dirHandle = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+      directoryHandleRef.current = dirHandle;
+      await writeAllWorkspaceFilesToDirectory(dirHandle, updatedProject, sanitizedBaseName, jsonContent);
+      notifyStatus(`Exported all workspace files to folder: ${dirHandle.name}`, 4000);
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
+      console.warn("Folder export failed:", err);
+      downloadBlobFile(`${sanitizedBaseName}.orbit`, jsonContent, "application/json;charset=utf-8");
+      notifyStatus(`Exported ${sanitizedBaseName}.orbit`);
+    }
+  }, [persistWorkspaceProjectSnapshot, downloadBlobFile, writeAllWorkspaceFilesToDirectory, notifyStatus]);
 
   // Open New Fresh Canvas (redirects directly to fresh canvas workspace)
   const handleNewCanvas = useCallback(() => {
@@ -1345,42 +1575,123 @@ function areLcdEqual(
   // VS Code File Menu Import & Management Handlers
   const handleImportCode = useCallback((codeText: string, fileName?: string) => {
     fileHandleRef.current = null;
+    const name = fileName || "sketch.ino";
     setCode(codeText);
+    setUploadedCode(codeText);
+    setActiveFileName(name);
+
+    const currProj = projectStore.getProject();
+    const existing = currProj.firmware.sketches.find(
+      (s) => s.name.toLowerCase() === name.toLowerCase()
+    );
+    const updatedSketches = existing
+      ? currProj.firmware.sketches.map((s) =>
+          s.id === existing.id ? { ...s, code: codeText, updatedAt: Date.now() } : s
+        )
+      : [
+          ...currProj.firmware.sketches,
+          { id: `imported-${Date.now()}`, name, code: codeText, updatedAt: Date.now() },
+        ];
+    const nextActiveId =
+      existing?.id ?? updatedSketches[updatedSketches.length - 1]?.id ?? "sketch_main";
+    projectStore.setSketches(updatedSketches, nextActiveId);
+    saveProjectToStorage(projectStore.getProject());
+
+    window.dispatchEvent(
+      new CustomEvent("astronia:import-code", {
+        detail: { code: codeText, fileName: name },
+      })
+    );
+
     handleWorkspaceChange("develop");
     const lineCount = codeText.split("\n").length;
-    const name = fileName || "sketch.ino";
-    setActiveFileName(name);
-    setAutoSaveNotification(`Imported file: ${name} (${lineCount} lines)`);
-    setTimeout(() => setAutoSaveNotification(null), 3500);
-  }, []);
+    notifyStatus(`Imported file: ${name} (${lineCount} lines)`);
+  }, [notifyStatus]);
 
   const handleImportProject = useCallback((projectJson: string, fileName?: string) => {
     fileHandleRef.current = null;
+    directoryHandleRef.current = null;
     const { project, error } = importProjectFromJson(projectJson);
     if (error) {
-      setAutoSaveNotification(`Import failed: ${error}`);
-      setTimeout(() => setAutoSaveNotification(null), 4000);
+      notifyStatus(`Import failed: ${error}`, 4000);
       return;
     }
-    if (project.circuit?.components) {
-      setComponents(project.circuit.components);
-    }
-    if (project.circuit?.connections) {
-      setConnections(project.circuit.connections);
-    }
-    if (project.firmware?.sketches?.[0]?.code) {
-      setCode(project.firmware.sketches[0].code);
-      setUploadedCode(project.firmware.sketches[0].code);
-    }
-    const cleanName = (project.name || fileName || "Imported Project").replace(/\.(orbit|json|circuit|astronia)$/i, "");
-    setProjectName(cleanName);
-    pushHistorySnapshot(
-      project.circuit?.components || [],
-      project.circuit?.connections || []
+
+    const clonedComponents: CircuitComponent[] = JSON.parse(
+      JSON.stringify(project.circuit?.components || [])
     );
-    setAutoSaveNotification(`Imported project: ${cleanName}`);
-    setTimeout(() => setAutoSaveNotification(null), 3500);
-  }, [pushHistorySnapshot]);
+    const clonedConnections: CircuitConnection[] = JSON.parse(
+      JSON.stringify(project.circuit?.connections || [])
+    );
+    const importedSketches =
+      project.firmware?.sketches && project.firmware.sketches.length > 0
+        ? project.firmware.sketches
+        : [
+            {
+              id: "sketch_main",
+              name: "main.ino",
+              code: codeRef.current || "void setup() {}\nvoid loop() {}\n",
+              updatedAt: Date.now(),
+            },
+          ];
+    const activeSk =
+      importedSketches.find((s) => s.id === project.firmware?.activeSketchId) ??
+      importedSketches[0]!;
+    const pCode = activeSk.code ?? "";
+    const pFileName = activeSk.name || "main.ino";
+    const cleanName = (project.name || fileName || "Imported Project").replace(
+      /\.(orbit|json|circuit|astronia)$/i,
+      ""
+    );
+
+    setComponents(clonedComponents);
+    setConnections(clonedConnections);
+    setCode(pCode);
+    setUploadedCode(pCode);
+    setProjectName(cleanName);
+    setActiveFileName(pFileName);
+
+    const hydratedProject: OrbitProject = {
+      ...project,
+      name: cleanName,
+      circuit: {
+        components: clonedComponents,
+        connections: clonedConnections,
+      },
+      firmware: {
+        sketches: importedSketches,
+        activeSketchId: activeSk.id,
+      },
+    };
+    projectStore.setProject(hydratedProject);
+    saveProjectToStorage(hydratedProject);
+    pushHistorySnapshot(clonedComponents, clonedConnections);
+
+    runtimeController.stop();
+    if (clonedComponents.some((c) => c.type === "astronics-alpha")) {
+      void runtimeController
+        .start({ sketchCode: pCode, speed: settings.simulationSpeed })
+        .then((ok) => setIsSimulating(ok));
+    } else {
+      setIsSimulating(false);
+    }
+
+    window.dispatchEvent(
+      new CustomEvent("astronia:template-loaded", {
+        detail: {
+          code: pCode,
+          name: cleanName,
+          fileName: pFileName,
+          sketches: importedSketches,
+          activeSketchId: activeSk.id,
+        },
+      })
+    );
+
+    setCurrentView("studio");
+    handleWorkspaceChange("design");
+    notifyStatus(`Imported project: ${cleanName}`);
+  }, [pushHistorySnapshot, settings.simulationSpeed, notifyStatus]);
 
   const handleNewFile = useCallback((fileName?: string) => {
     fileHandleRef.current = null;
@@ -1587,6 +1898,10 @@ function areLcdEqual(
           onRedo={activeWorkspace === "develop" ? handleRedoCode : handleRedo}
           onGoHome={() => setCurrentView("home")}
           onSaveAs={handleSaveToSystem}
+          onExportProject={handleExportProject}
+          onExportCircuit={handleExportCircuit}
+          onExportSketch={handleExportSketch}
+          onExportFolder={handleExportFolder}
           isTurntableActive={isTurntableActive}
           onToggleTurntable={() => setIsTurntableActive((prev) => !prev)}
           isAiPanelOpen={activeWorkspace === "develop" ? isAiPanelOpen : isPropertiesPanelOpen}
@@ -1861,7 +2176,7 @@ function areLcdEqual(
             </span>
             {autoSaveNotification && (
               <span className={`text-[10px] font-mono ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                • Auto-{autoSaveNotification}
+                • {autoSaveNotification}
               </span>
             )}
           </div>

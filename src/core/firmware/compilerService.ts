@@ -4,6 +4,13 @@
  * Comprehensive C++ / Arduino AST lexical, grammatical, and semantic validator.
  */
 
+import {
+  ARDUINO_LIBRARIES,
+  STANDARD_CPP_HEADERS,
+  extractIncludedHeaders,
+  findLibraryByHeader,
+} from "./arduinoLibraries";
+
 export interface CompilationDiagnostic {
   file: string;
   line: number;
@@ -110,7 +117,12 @@ const BUILTIN_SYMBOLS = new Set([
   "bitRead", "bitWrite", "bitSet", "bitClear", "bit",
   // Popular Arduino Libraries & Classes
   "Servo", "LiquidCrystal", "LiquidCrystal_I2C", "Adafruit_SSD1306", "Adafruit_GFX", "DHT",
-  "SSD1306_SWITCHCAPVCC", "AlphaTempSensor",
+  "DHT11", "DHT22", "Keypad", "makeKeymap", "NewPing",
+  "SSD1306_SWITCHCAPVCC", "SSD1306_WHITE", "WHITE", "AlphaTempSensor",
+  "TM1637Display", "TM1637", "SevenSegmentTM1637",
+  "SEG_A", "SEG_B", "SEG_C", "SEG_D", "SEG_E", "SEG_F", "SEG_G", "SEG_DP",
+  "BRIGHT_TYPICAL", "BRIGHT_DARKEST", "BRIGHTEST", "POINT_ON", "POINT_OFF",
+  ...ARDUINO_LIBRARIES.flatMap((lib) => lib.symbols),
 ]);
 
 const CPP_KEYWORDS = new Set([
@@ -124,6 +136,8 @@ const TYPE_NAMES = new Set([
   "unsigned", "signed", "byte", "uint8_t", "uint16_t", "uint32_t", "int8_t", "int16_t", "int32_t",
   "String", "auto", "size_t", "Servo", "LiquidCrystal", "LiquidCrystal_I2C",
   "Adafruit_SSD1306", "Adafruit_GFX", "DHT", "AlphaTempSensor",
+  "TM1637Display", "TM1637", "SevenSegmentTM1637", "Keypad", "NewPing",
+  ...ARDUINO_LIBRARIES.flatMap((lib) => lib.types),
 ]);
 
 const BINARY_OPERATORS = new Set([
@@ -594,8 +608,8 @@ export class CompilerService {
         }
         // Check #include
         if (val.startsWith("#include")) {
-          const includeValid = /^#include\s*(<[^>]+>|"[^"]+")$/.test(val);
-          if (!includeValid) {
+          const includeMatch = val.match(/^#include\s*(?:<([^>]+)>|"([^"]+)")$/);
+          if (!includeMatch) {
             diagnostics.push({
               file: fileName,
               line: token.line,
@@ -604,6 +618,21 @@ export class CompilerService {
               severity: "error",
               sourceLine: rawLines[token.line - 1],
             });
+          } else {
+            const headerName = (includeMatch[1] ?? includeMatch[2] ?? "").trim();
+            const isStdHeader = Array.from(STANDARD_CPP_HEADERS).some(
+              (std) => std.toLowerCase() === headerName.toLowerCase()
+            );
+            if (!isStdHeader && !findLibraryByHeader(headerName)) {
+              diagnostics.push({
+                file: fileName,
+                line: token.line,
+                column: 10,
+                severity: "warning",
+                message: `Library header '${headerName}' is not in ORBIT's built-in library catalog. Open Libraries in the Develop sidebar to include supported headers.`,
+                sourceLine: rawLines[token.line - 1],
+              });
+            }
           }
         }
       }
@@ -927,10 +956,25 @@ export class CompilerService {
         let stmtEnd = varIdx + 1;
         while (stmtEnd < tokenCount) {
           const st = tokens[stmtEnd]!;
+          const prevDepth = pDepth;
           if (st.value === "(" || st.value === "{" || st.value === "[") pDepth++;
           else if (st.value === ")" || st.value === "}" || st.value === "]") pDepth--;
 
-          if (pDepth === 0) {
+          if (pDepth < 0) {
+            const prevTok = tokens[stmtEnd - 1]!;
+            diagnostics.push({
+              file: fileName,
+              line: prevTok.line,
+              column: prevTok.endCol,
+              message: `expected ';'`,
+              severity: "error",
+              sourceLine: rawLines[prevTok.line - 1],
+            });
+            i = stmtEnd;
+            break;
+          }
+
+          if (pDepth === 0 && prevDepth === 0) {
             if (st.value === ";") {
               i = stmtEnd + 1;
               break;
@@ -938,10 +982,9 @@ export class CompilerService {
             // Semicolon omitted check
             if (
               stmtEnd > varIdx + 1 &&
-              (st.value === "}" ||
-                (st.line > tokens[varIdx]!.line &&
-                  !BINARY_OPERATORS.has(tokens[stmtEnd - 1]?.value || "") &&
-                  (TYPE_NAMES.has(st.value) || CPP_KEYWORDS.has(st.value) || st.type === "IDENTIFIER")))
+              st.line > tokens[varIdx]!.line &&
+              !BINARY_OPERATORS.has(tokens[stmtEnd - 1]?.value || "") &&
+              (TYPE_NAMES.has(st.value) || CPP_KEYWORDS.has(st.value) || st.type === "IDENTIFIER")
             ) {
               const prevTok = tokens[stmtEnd - 1]!;
               diagnostics.push({
@@ -955,6 +998,9 @@ export class CompilerService {
               i = stmtEnd;
               break;
             }
+          } else if (pDepth === 0 && st.value === ";") {
+            i = stmtEnd + 1;
+            break;
           }
           stmtEnd++;
         }
@@ -1131,15 +1177,31 @@ export class CompilerService {
     const hasErrors = errorCount > 0;
 
     // 6. Memory estimation based on ATmega328P AVR memory architecture
+    const includedHeaders = extractIncludedHeaders(sourceCode);
+    const linkedLibs = includedHeaders
+      .map((hdr) => findLibraryByHeader(hdr))
+      .filter((lib): lib is NonNullable<typeof lib> => Boolean(lib));
+
     let flashBytes = 0;
     let sramBytes = 0;
 
     if (!hasErrors) {
       const baseFlash = 444; // Minimal C runtime + reset vector
       const usesSerial = sourceCode.includes("Serial.");
-      const usesWire = sourceCode.includes("Wire.");
-      const usesSPI = sourceCode.includes("SPI.");
-      const usesServo = sourceCode.includes("Servo");
+      const usesWire = sourceCode.includes("Wire.") && !linkedLibs.some((l) => l.id === "wire");
+      const usesSPI = sourceCode.includes("SPI.") && !linkedLibs.some((l) => l.id === "spi");
+      const usesServo = sourceCode.includes("Servo") && !linkedLibs.some((l) => l.id === "servo");
+
+      let libraryFlash = 0;
+      let librarySram = 0;
+      const countedLibIds = new Set<string>();
+      for (const lib of linkedLibs) {
+        if (!countedLibIds.has(lib.id)) {
+          countedLibIds.add(lib.id);
+          libraryFlash += lib.flashFootprint;
+          librarySram += lib.sramFootprint;
+        }
+      }
 
       const stringLiteralMatches = sourceCode.match(/"([^"\\]|\\.)*"/g) || [];
       let literalBytes = 0;
@@ -1159,6 +1221,7 @@ export class CompilerService {
         (usesWire ? 980 : 0) +
         (usesSPI ? 420 : 0) +
         (usesServo ? 860 : 0) +
+        libraryFlash +
         Math.round(rawLines.length * 6) +
         literalBytes;
 
@@ -1167,6 +1230,7 @@ export class CompilerService {
         (usesSerial ? 168 : 0) +
         (usesWire ? 64 : 0) +
         (usesServo ? 40 : 0) +
+        librarySram +
         varBytes +
         ramLiteralBytes;
 
@@ -1199,9 +1263,14 @@ export class CompilerService {
     }
 
     if (!hasErrors) {
+      if (linkedLibs.length > 0) {
+        log.push(
+          `[avr-gcc] Linked libraries: ${Array.from(new Set(linkedLibs.map((l) => `${l.name} (${l.header})`))).join(", ")}`
+        );
+      }
       const flashPercent = ((flashBytes / 32256) * 100).toFixed(1);
       const sramPercent = ((sramBytes / 2048) * 100).toFixed(1);
-      log.push(`[avr-gcc] Build verified successfully with 0 errors, 0 warnings.`);
+      log.push(`[avr-gcc] Build verified successfully with 0 errors, ${warnCount} warnings.`);
       log.push(`[avr-gcc] Binary sketch size: ${flashBytes} / 32,256 bytes (${flashPercent}% Flash).`);
       log.push(`[avr-gcc] Global variables: ${sramBytes} / 2,048 bytes (${sramPercent}% SRAM).`);
       log.push(`> Ready for execution on Astronics Alpha MCU.`);

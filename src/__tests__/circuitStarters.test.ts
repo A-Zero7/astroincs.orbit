@@ -21,6 +21,8 @@ describe("Circuit Starters (2D Design, Routing & IDE Firmware)", () => {
     "template-weather",
     "template-theremin",
     "template-servo-sweep",
+    "template-measuring-scale",
+    "template-scale",
     "template-blank",
     "template-motor",
     "template-drone",
@@ -31,7 +33,7 @@ describe("Circuit Starters (2D Design, Routing & IDE Firmware)", () => {
     "proj-led-matrix",
   ];
 
-  it("should have all 16 circuit starters registered in PROJECT_PRESETS", () => {
+  it("should have all 18 circuit starters registered in PROJECT_PRESETS", () => {
     for (const id of STARTER_IDS) {
       expect(PROJECT_PRESETS[id], `Missing starter preset: ${id}`).toBeDefined();
     }

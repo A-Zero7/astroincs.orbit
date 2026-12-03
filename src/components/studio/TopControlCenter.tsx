@@ -37,6 +37,10 @@ export interface TopControlCenterProps {
   boardName?: string;
   onGoHome?: () => void;
   onSaveAs?: () => void;
+  onExportProject?: () => void;
+  onExportCircuit?: () => void;
+  onExportSketch?: () => void;
+  onExportFolder?: () => void;
   isAiPanelOpen?: boolean;
   onToggleAiPanel?: () => void;
   isTurntableActive?: boolean;
@@ -63,6 +67,10 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
   onRedo,
   onGoHome,
   onSaveAs,
+  onExportProject,
+  onExportCircuit,
+  onExportSketch,
+  onExportFolder,
   isAiPanelOpen = true,
   onToggleAiPanel,
   onImportCode,
@@ -178,7 +186,7 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Keyboard shortcuts (Ctrl+N, Ctrl+O, Ctrl+S)
+  // Keyboard shortcut Ctrl+O (Ctrl+N & Ctrl+S are handled once globally in App.tsx)
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -190,25 +198,15 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
         return;
       }
 
-      // Ctrl+N: New Canvas
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        onNewCanvas?.();
-      }
-      // Ctrl+O: Open File from device
+      // Ctrl+O: Open / Import File from device
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         fileInputRef.current?.click();
       }
-      // Ctrl+S: Save directly into system
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && !e.shiftKey && !e.altKey) {
-        e.preventDefault();
-        onSaveAs?.();
-      }
     };
     window.addEventListener("keydown", handleGlobalShortcuts);
     return () => window.removeEventListener("keydown", handleGlobalShortcuts);
-  }, [onSaveAs, onNewCanvas]);
+  }, []);
 
   const handleTitleSubmit = () => {
     setIsEditingTitle(false);
@@ -459,6 +457,117 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
 
               <div className={`mx-2.5 my-1 h-px ${isDark ? "bg-[#383838]" : "bg-[#cfbfaa]"}`} />
 
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setActiveSubmenu(null);
+                  onSaveAs?.();
+                }}
+                className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+              >
+                <span>Save</span>
+                <span className={`shrink-0 font-mono text-[11px] tracking-wide whitespace-nowrap ${isDark ? "text-zinc-400" : "text-[#785c47]"}`}>Ctrl+S</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setActiveMenu(null);
+                  setActiveSubmenu(null);
+                  fileInputRef.current?.click();
+                }}
+                className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+              >
+                <span>Import File (.orbit / .json / .ino)...</span>
+                <span className={`shrink-0 font-mono text-[11px] tracking-wide whitespace-nowrap ${isDark ? "text-zinc-400" : "text-[#785c47]"}`}>Ctrl+O</span>
+              </button>
+
+              <div className="relative" onMouseEnter={() => setActiveSubmenu("export")} onMouseLeave={() => setActiveSubmenu(null)}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="true"
+                  aria-expanded={activeSubmenu === "export"}
+                  onClick={() => setActiveSubmenu((prev) => (prev === "export" ? null : "export"))}
+                  className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                  style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+                >
+                  <span>Export...</span>
+                  <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${isDark ? "text-zinc-400" : "text-[#785c47]"}`} />
+                </button>
+
+                {activeSubmenu === "export" && (
+                  <div
+                    className={`absolute left-full -top-1.5 ml-0.5 min-w-[270px] w-max rounded-md shadow-2xl py-1.5 z-50 border ${
+                      isDark ? "bg-[#1f1f1f] border-[#383838] text-zinc-200" : "bg-[#ece3d6] border-[#cfbea9] text-[#2d1d14]"
+                    }`}
+                    style={{ boxSizing: "border-box", fontFamily: "Inter, Arial, sans-serif", fontSize: "13px", lineHeight: "18px", fontWeight: 400 }}
+                    role="menu"
+                    aria-label="Export"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        setActiveSubmenu(null);
+                        onExportProject?.();
+                      }}
+                      className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                      style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+                    >
+                      <span>Export Project (.orbit)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        setActiveSubmenu(null);
+                        onExportCircuit?.();
+                      }}
+                      className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                      style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+                    >
+                      <span>Export Circuit Only (.circuit.json)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        setActiveSubmenu(null);
+                        onExportSketch?.();
+                      }}
+                      className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                      style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+                    >
+                      <span>Export Active Sketch (.ino)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveMenu(null);
+                        setActiveSubmenu(null);
+                        onExportFolder?.();
+                      }}
+                      className={`w-full h-8 px-4 flex items-center justify-between gap-6 text-left whitespace-nowrap cursor-pointer transition ${isDark ? "hover:bg-[#2b2b2b] hover:text-white" : "hover:bg-[#ded0bf] hover:text-[#1a0f08]"}`}
+                      style={{ font: "inherit", boxSizing: "border-box", padding: "0 14px" }}
+                    >
+                      <span>Export Workspace Folder...</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className={`mx-2.5 my-1 h-px ${isDark ? "bg-[#383838]" : "bg-[#cfbfaa]"}`} />
+
               <div className="relative" onMouseEnter={() => setActiveSubmenu("template")} onMouseLeave={() => setActiveSubmenu(null)}>
                 <button
                   type="button"
@@ -558,7 +667,8 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
         {/* Save Button — Pure symbol without outer box/shape */}
         <button
           type="button"
-          onClick={onSaveAs || (() => { })}
+          onClick={() => onSaveAs?.()}
+          title="Save Project & File (Ctrl+S)"
           className={`p-1 flex items-center justify-center transition cursor-pointer ${isDark
             ? "text-gray-400 hover:text-white"
             : "text-[#725743] hover:text-[#1f140e]"

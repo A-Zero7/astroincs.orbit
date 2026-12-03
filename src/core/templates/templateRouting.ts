@@ -25,6 +25,7 @@ export const TEMPLATE_COMPONENT_DIMENSIONS: Record<string, { width: number; heig
   "photoresistor": { width: 90, height: 90 },
   "slide-switch": { width: 90, height: 70 },
   "lcd-16x2": { width: 200, height: 100 },
+  "tm1637": { width: 196, height: 100 },
 };
 
 export function getComponentBoundingBox(comp: CircuitComponent, padding = 0): BoundingBox {
@@ -88,6 +89,19 @@ export function estimate2DPinPosition(comp: CircuitComponent, pinId: string): Wi
       return { x: Math.round(comp.x + 28), y: Math.round(comp.y + dim.height - 14) };
     }
     return { x: Math.round(comp.x + 28), y: Math.round(comp.y + 14) };
+  }
+  if (comp.type === "tm1637") {
+    const py = pLower.includes("clk")
+      ? 30
+      : pLower.includes("dio") || pLower.includes("data")
+      ? 44
+      : pLower.includes("vcc") || pLower.includes("5v")
+      ? 58
+      : 72;
+    return {
+      x: Math.round(comp.x + 184),
+      y: Math.round(comp.y + py),
+    };
   }
 
   // Generic left/right/bottom/top pin spacing fallback

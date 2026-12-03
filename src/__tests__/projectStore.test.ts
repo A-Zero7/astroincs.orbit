@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ProjectStore } from '../core/project/projectStore';
-import { migrateProject } from '../core/project/projectPersistence';
+import {
+  exportCircuitOnlyToJson,
+  exportProjectToJson,
+  importProjectFromJson,
+  migrateProject,
+} from '../core/project/projectPersistence';
 import {
   stripEmojis,
   saveProjectEntryToStorage,
@@ -179,5 +184,40 @@ describe('ProjectStore & Persistence', () => {
     expect(migrated.schemaVersion).toBe(2);
     expect(migrated.boardFirmware?.['board-1']).toContain('pinMode(13, OUTPUT);');
     expect(migrated.nextBoardSeq).toBeGreaterThanOrEqual(2);
+  });
+
+  it('exports and re-imports full .orbit projects and circuit-only .circuit.json files cleanly', () => {
+    store.updateProjectName('TM1637 Clock');
+    store.updateCircuit(
+      [
+        { id: 'alpha-1', type: 'astronics-alpha', name: 'Alpha', x: 80, y: 120, rotation: 0, properties: {} },
+        { id: 'tm-1', type: 'tm1637', name: 'TM1637', x: 420, y: 120, rotation: 0, properties: { displayText: '12:00' } },
+      ],
+      [
+        { id: 'w-1', from: { componentId: 'tm-1', pinId: 'vcc' }, to: { componentId: 'alpha-1', pinId: '5V' }, color: '#ef4444' },
+      ]
+    );
+    store.updateActiveSketchCode('#include <TM1637Display.h>\nvoid setup(){}\nvoid loop(){}');
+
+    // Full .orbit project JSON round-trip
+    const fullJson = exportProjectToJson(store.getProject());
+    const { project: reimported, error } = importProjectFromJson(fullJson);
+    expect(error).toBeUndefined();
+    expect(reimported.name).toBe('TM1637 Clock');
+    expect(reimported.circuit.components).toHaveLength(2);
+    expect(reimported.circuit.connections).toHaveLength(1);
+    expect(reimported.firmware.sketches[0]?.code).toContain('#include <TM1637Display.h>');
+
+    // Circuit-only .circuit.json round-trip
+    const circuitJson = exportCircuitOnlyToJson(
+      'TM1637 Schematic',
+      store.getProject().circuit.components,
+      store.getProject().circuit.connections
+    );
+    const { project: circuitReimported, error: circuitErr } = importProjectFromJson(circuitJson);
+    expect(circuitErr).toBeUndefined();
+    expect(circuitReimported.name).toBe('TM1637 Schematic');
+    expect(circuitReimported.circuit.components).toHaveLength(2);
+    expect(circuitReimported.circuit.connections).toHaveLength(1);
   });
 });

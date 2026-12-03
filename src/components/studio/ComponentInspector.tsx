@@ -266,6 +266,18 @@ export const COMPONENT_ABOUT_DESCRIPTIONS: Record<string, ComponentAboutInfo> = 
     description:
       "A high-contrast graphic display module with individually addressable pixels driven over high-speed I2C communication.",
   },
+  "tm1637": {
+    title: "4-Digit 7-Segment Display (TM1637)",
+    category: "Displays",
+    description:
+      "A 4-digit red 7-segment LED clock display module (3642BH) with center colon driven by a TM1637 2-wire CLK/DIO interface.",
+  },
+  "7-segment": {
+    title: "4-Digit 7-Segment Display (TM1637)",
+    category: "Displays",
+    description:
+      "A 4-digit red 7-segment LED clock display module (3642BH) with center colon driven by a TM1637 2-wire CLK/DIO interface.",
+  },
 };
 
 export function getComponentAboutInfo(compType?: string, compName?: string): ComponentAboutInfo {
@@ -1394,6 +1406,60 @@ export const ComponentInspector: React.FC<ComponentInspectorProps> = ({
             </div>
           </div>
         );
+
+      case "tm1637": {
+        const displayText = String(props.displayText ?? "12:00");
+        const colonOn = props.colon !== false;
+        const brightness = typeof props.brightness === "number" ? props.brightness : 7;
+        return (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#785c47] block">
+                Preview Clock / Digits (4 Chars)
+              </label>
+              <input
+                type="text"
+                maxLength={5}
+                value={displayText}
+                onChange={(e) => onPropertyChange(selectedComponent.id, "displayText", e.target.value)}
+                placeholder="12:00"
+                className="w-full rounded-md px-3 py-2 text-xs font-mono border border-[#cfbea9] bg-[#f9f3eb] text-[#2d1d14] outline-none focus:border-[#432616]"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#785c47]">
+                Clock Colon (:)
+              </span>
+              <button
+                type="button"
+                onClick={() => onPropertyChange(selectedComponent.id, "colon", !colonOn)}
+                className={`px-3 py-1 rounded text-[11px] font-semibold border cursor-pointer transition ${
+                  colonOn
+                    ? "bg-[#432616] text-[#faf5ee] border-[#432616]"
+                    : "bg-[#f9f3eb] text-[#6d5543] border-[#cfbea9]"
+                }`}
+              >
+                {colonOn ? "ON" : "OFF"}
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono font-semibold uppercase tracking-wider text-[#785c47]">
+                <span>LED Brightness</span>
+                <span className="tabular-nums">{brightness} / 7</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={7}
+                step={1}
+                value={brightness}
+                onChange={(e) => onPropertyChange(selectedComponent.id, "brightness", Number(e.target.value))}
+                className="w-full accent-[#432616] cursor-pointer"
+              />
+            </div>
+          </div>
+        );
+      }
 
       default:
         return (

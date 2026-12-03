@@ -42,6 +42,7 @@ import {
   BatteryVisual,
   Lcd16x2Visual,
   OledVisual,
+  Tm1637Visual,
   PirSensorVisual,
   Dht11Visual,
   KeypadVisual,
@@ -1332,6 +1333,9 @@ const CircuitCanvas = React.memo(function CircuitCanvas({
     } else if (type === "oled") {
       offsetX = 64;
       offsetY = 45;
+    } else if (type === "tm1637") {
+      offsetX = 98;
+      offsetY = 50;
     } else if (type === "keypad-4x4") {
       offsetX = 70;
       offsetY = 70;
@@ -1747,6 +1751,7 @@ const CircuitCanvas = React.memo(function CircuitCanvas({
                   selectedPinId={currentSelectedPinId}
                   onPinClick={handlePinClick}
                   registerPinRef={registerPinRef}
+                  isActive={simulationState?.activeTransistors?.has(component.id) ?? false}
                 />
               )}
 
@@ -1766,6 +1771,13 @@ const CircuitCanvas = React.memo(function CircuitCanvas({
                   selectedPinId={currentSelectedPinId}
                   onPinClick={handlePinClick}
                   registerPinRef={registerPinRef}
+                  isActive={Boolean(
+                    simulationState?.isSimulating &&
+                      connections.some(
+                        (c) =>
+                          c.from.componentId === component.id || c.to.componentId === component.id
+                      )
+                  )}
                 />
               )}
 
@@ -1792,6 +1804,18 @@ const CircuitCanvas = React.memo(function CircuitCanvas({
                 />
               )}
 
+              {component.type === "tm1637" && (
+                <Tm1637Visual
+                  component={component}
+                  selectedPinId={currentSelectedPinId}
+                  onPinClick={handlePinClick}
+                  registerPinRef={registerPinRef}
+                  isActive={simulationState?.activeLcds?.has(component.id) ?? false}
+                  tm1637Output={simulationState?.tm1637Outputs?.[component.id]}
+                  onPropertyChange={onPropertyChange}
+                />
+              )}
+
               {component.type === "pir-sensor" && (
                 <PirSensorVisual
                   component={component}
@@ -1799,6 +1823,7 @@ const CircuitCanvas = React.memo(function CircuitCanvas({
                   onPinClick={handlePinClick}
                   registerPinRef={registerPinRef}
                   onPropertyChange={onPropertyChange}
+                  isActive={simulationState?.activeSensors.has(component.id) ?? false}
                 />
               )}
 

@@ -155,6 +155,7 @@ describe("Hardware Domain: Circuit Logic, Board Layouts, Wiring & Component Arch
       expect(HARDWARE_COMPONENT_REGISTRY["ultrasonic"]).toBeDefined();
       expect(HARDWARE_COMPONENT_REGISTRY["servo"]).toBeDefined();
       expect(HARDWARE_COMPONENT_REGISTRY["lcd-16x2"]).toBeDefined();
+      expect(HARDWARE_COMPONENT_REGISTRY["tm1637"]).toBeDefined();
       expect(HARDWARE_COMPONENT_REGISTRY["potentiometer"]).toBeDefined();
     });
 

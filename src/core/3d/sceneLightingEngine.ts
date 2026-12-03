@@ -110,7 +110,7 @@ export interface ComponentLightingProfile {
 }
 
 export const COMPONENT_LIGHTING_PROFILES: Record<
-  "led" | "rgb-led" | "board-status" | "oled" | "lcd",
+  "led" | "rgb-led" | "board-status" | "oled" | "lcd" | "tm1637",
   ComponentLightingProfile
 > = {
   led: {
@@ -142,6 +142,12 @@ export const COMPONENT_LIGHTING_PROFILES: Record<
     maxGlow: 1.45,
     maxLightEnergy: 1.1,
     luxPerAmpAt100mm: 6000,
+  },
+  tm1637: {
+    ratedAmps: 0.04,
+    maxGlow: 1.85,
+    maxLightEnergy: 1.35,
+    luxPerAmpAt100mm: 8500,
   },
 };
 

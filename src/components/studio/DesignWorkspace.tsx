@@ -374,6 +374,18 @@ const renderWalnutSymbol = (id: string) => {
           <line x1="42" y1="50" x2="42" y2="56" stroke="#432616" strokeWidth="1.8" />
         </svg>
       );
+    case "tm1637":
+      return (
+        <svg viewBox="0 0 64 64" className="w-5 h-5 flex-shrink-0" fill="none">
+          <rect x="6" y="18" width="46" height="28" rx="2.5" fill="rgba(67,38,22,0.06)" stroke="#432616" strokeWidth="2.2" />
+          <rect x="11" y="22" width="36" height="20" rx="1" fill="rgba(67,38,22,0.12)" stroke="#432616" strokeOpacity="0.5" strokeWidth="1.2" />
+          <text x="29" y="35.5" fill="#432616" fontSize="11" fontFamily="monospace" fontWeight="800" textAnchor="middle">88:88</text>
+          <line x1="52" y1="23" x2="58" y2="23" stroke="#432616" strokeWidth="1.8" />
+          <line x1="52" y1="29" x2="58" y2="29" stroke="#432616" strokeWidth="1.8" />
+          <line x1="52" y1="35" x2="58" y2="35" stroke="#432616" strokeWidth="1.8" />
+          <line x1="52" y1="41" x2="58" y2="41" stroke="#432616" strokeWidth="1.8" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 64 64" className="w-5 h-5 flex-shrink-0" fill="none">
@@ -554,6 +566,12 @@ const CATEGORIES: Array<{
           name: "OLED Display (0.96\")",
           category: "outputs",
           icon: renderWalnutSymbol("oled"),
+        },
+        {
+          type: "tm1637",
+          name: "4-Digit 7-Segment (TM1637)",
+          category: "outputs",
+          icon: renderWalnutSymbol("tm1637"),
         },
       ],
     },

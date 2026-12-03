@@ -82,6 +82,15 @@ export const STARTER_TEMPLATES: StarterTemplateItem[] = [
     components: ["Astronics Alpha", "Red LED", "220Ω Resistor"],
   },
   {
+    id: "measuring-scale",
+    templateId: "template-measuring-scale",
+    title: "Digital Measuring Scale",
+    tagline: "HC-SR04 Rangefinder · TM1637 4-Digit Display",
+    desc: "Digital ultrasonic rangefinder averaging 5 HC-SR04 echo samples onto a TM1637 4-digit 7-segment display with out-of-range detection.",
+    badge: "MEASUREMENT",
+    components: ["Astronics Alpha", "HC-SR04 Ultrasonic", "TM1637 4-Digit Display"],
+  },
+  {
     id: "blank",
     templateId: "template-blank",
     title: "Blank Robotics Workspace",

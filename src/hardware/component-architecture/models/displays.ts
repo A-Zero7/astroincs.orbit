@@ -54,3 +54,29 @@ export const OledDescriptor: ComponentDescriptor = {
   },
 };
 
+/**
+ * 4-Digit 7-Segment Clock Display Module (TM1637 / 3642BH)
+ */
+export const Tm1637Descriptor: ComponentDescriptor = {
+  type: "tm1637",
+  name: "4-Digit 7-Segment Display (TM1637)",
+  category: "display",
+  packageType: "MODULE",
+  description: "4-digit red 7-segment LED clock display driven over 2-wire TM1637 CLK/DIO protocol.",
+  terminals: [
+    { id: "clk", label: "CLK", role: "digital", x: 184, y: 30, description: "TM1637 Clock Input (Digital GPIO)" },
+    { id: "dio", label: "DIO", role: "digital", x: 184, y: 44, description: "TM1637 Bidirectional Data I/O (Digital GPIO)" },
+    { id: "vcc", label: "VCC", role: "power", x: 184, y: 58, voltageRating: 5, description: "Supply Voltage (+3.3V to +5V)" },
+    { id: "gnd", label: "GND", role: "ground", x: 184, y: 72, voltageRating: 0, description: "Common Ground (0V)" },
+  ],
+  electrical: {
+    operatingVoltageRange: [3.3, 5.5],
+    maxCurrentAmps: 0.08,
+  },
+  defaultProperties: {
+    displayText: "12:00",
+    colon: true,
+    brightness: 7,
+  },
+};
+

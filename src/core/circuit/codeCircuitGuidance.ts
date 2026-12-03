@@ -26,6 +26,8 @@ export type PinRoleHint =
   | "lcd-db7"
   | "oled-sda"
   | "oled-scl"
+  | "tm1637-clk"
+  | "tm1637-dio"
   | "keypad"
   | "generic-output"
   | "generic-input"
@@ -60,6 +62,7 @@ export interface FirmwarePinAnalysis {
   assignments: CodePinAssignment[];
   usesI2c: boolean;
   lcdPins: Partial<Record<"rs" | "e" | "db4" | "db5" | "db6" | "db7", string>>;
+  tm1637Pins: Partial<Record<"clk" | "dio", string>>;
   nonPwmAnalogWritePins: string[];
 }
 
@@ -185,6 +188,7 @@ export function analyzeFirmwarePinUsage(rawCode?: string): FirmwarePinAnalysis {
     assignments: [],
     usesI2c: false,
     lcdPins: {},
+    tm1637Pins: {},
     nonPwmAnalogWritePins: [],
   };
 
@@ -469,6 +473,30 @@ export function analyzeFirmwarePinUsage(rawCode?: string): FirmwarePinAnalysis {
     recordPinUsage("A5", { mode: "I2C", roleHint: "oled-scl" });
   }
 
+  // 15. TM1637 4-digit display instance: TM1637Display display(CLK, DIO);
+  const tm1637Pins: Partial<Record<"clk" | "dio", string>> = {};
+  const tmRegex = /\b(?:TM1637Display|TM1637|SevenSegmentTM1637)\s+[A-Za-z_]\w*\s*\(\s*([^,)]+)\s*,\s*([^)]+)\s*\)/g;
+  while ((match = tmRegex.exec(code)) !== null) {
+    const clkRes = resolveExprToPin(match[1]!);
+    const dioRes = resolveExprToPin(match[2]!);
+    if (clkRes.mcuPin) {
+      tm1637Pins.clk = clkRes.mcuPin;
+      recordPinUsage(clkRes.mcuPin, {
+        varName: clkRes.varName,
+        mode: "OUTPUT",
+        roleHint: "tm1637-clk",
+      });
+    }
+    if (dioRes.mcuPin) {
+      tm1637Pins.dio = dioRes.mcuPin;
+      recordPinUsage(dioRes.mcuPin, {
+        varName: dioRes.varName,
+        mode: "OUTPUT",
+        roleHint: "tm1637-dio",
+      });
+    }
+  }
+
   // Assign each entry its strongest primary role
   assignmentsByPin.forEach((entry) => {
     if (entry.roleHints.length > 0) {
@@ -488,6 +516,7 @@ export function analyzeFirmwarePinUsage(rawCode?: string): FirmwarePinAnalysis {
     assignments: Array.from(assignmentsByPin.values()),
     usesI2c,
     lcdPins,
+    tm1637Pins,
     nonPwmAnalogWritePins,
   };
 }
@@ -1242,6 +1271,37 @@ function resolveComponentExpectations(
         desiredRoles: ["oled-scl"],
         expectedType: "i2c-scl",
         defaultCandidates: ["A5"],
+      });
+    } else if (comp.type === "tm1637") {
+      pushExpectation(comp, {
+        pinId: "vcc",
+        pinLabel: "VCC",
+        desiredRoles: [],
+        expectedType: "power-5v",
+        defaultCandidates: ["5V"],
+      });
+      pushExpectation(comp, {
+        pinId: "gnd",
+        pinLabel: "GND",
+        desiredRoles: [],
+        expectedType: "ground",
+        defaultCandidates: ["GND"],
+      });
+      pushExpectation(comp, {
+        pinId: "clk",
+        pinLabel: "CLK",
+        desiredRoles: ["tm1637-clk"],
+        expectedType: "signal-out",
+        defaultCandidates: ["D2"],
+        ...(firmware.tm1637Pins.clk ? { explicitPin: firmware.tm1637Pins.clk } : {}),
+      });
+      pushExpectation(comp, {
+        pinId: "dio",
+        pinLabel: "DIO",
+        desiredRoles: ["tm1637-dio"],
+        expectedType: "signal-out",
+        defaultCandidates: ["D3"],
+        ...(firmware.tm1637Pins.dio ? { explicitPin: firmware.tm1637Pins.dio } : {}),
       });
     }
   }

@@ -31,6 +31,7 @@ describe("Component Inspector About Section Descriptions", () => {
     { type: "dc-motor", expectedTitle: "DC Motor", category: "Outputs & Actuators" },
     { type: "lcd-16x2", expectedTitle: "LCD 16x2 (HD44780)", category: "Displays" },
     { type: "oled", expectedTitle: "OLED Display (SSD1306)", category: "Displays" },
+    { type: "tm1637", expectedTitle: "4-Digit 7-Segment Display (TM1637)", category: "Displays" },
   ];
 
   it("should have distinct, unique descriptions for each of the core component families", () => {

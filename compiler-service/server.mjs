@@ -112,6 +112,16 @@ async function compile(sketch) {
 const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, 204, {});
   if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, fqbn: FQBN, cli: ARDUINO_CLI });
+  if (req.method === "GET" && req.url === "/libraries") {
+    const { error, stdout } = await run(ARDUINO_CLI, ["lib", "list", "--format", "json"], { timeout: 10_000 });
+    if (error) return send(res, 200, { success: true, libraries: [] });
+    try {
+      const parsed = JSON.parse(stdout || "{}");
+      return send(res, 200, { success: true, libraries: parsed.installed_libraries ?? [] });
+    } catch {
+      return send(res, 200, { success: true, libraries: [] });
+    }
+  }
   if (req.method !== "POST" || req.url !== "/compile") return send(res, 404, { success: false, error: "Not found." });
 
   if (running >= MAX_CONCURRENT) {

@@ -317,6 +317,11 @@ export function solveCircuitElectrically(
       const neg = pinKey(comp.id, "negative");
       pinToNetMap.set(pos, ds.find(pos));
       pinToNetMap.set(neg, ds.find(neg));
+    } else if (comp.type === "tm1637") {
+      ["clk", "dio", "vcc", "gnd"].forEach((pid) => {
+        const pk = pinKey(comp.id, pid);
+        pinToNetMap.set(pk, ds.find(pk));
+      });
     }
   });
 
@@ -472,6 +477,10 @@ export function solveCircuitElectrically(
       const t1 = ds.find(pinKey(comp.id, "terminal1"));
       const t2 = ds.find(pinKey(comp.id, "terminal2"));
       resistors.push({ id: comp.id, netA: t1, netB: t2, resistance: r });
+    } else if (comp.type === "tm1637") {
+      const vccNet = ds.find(pinKey(comp.id, "vcc"));
+      const gndNet = ds.find(pinKey(comp.id, "gnd"));
+      resistors.push({ id: `${comp.id}_pwr`, netA: vccNet, netB: gndNet, resistance: 120 });
     }
   });
 

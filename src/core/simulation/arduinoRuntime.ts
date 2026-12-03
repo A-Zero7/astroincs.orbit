@@ -1,5 +1,16 @@
 // Arduino / C++ Embedded Runtime for Astronics Alpha (ATmega328P)
 import { signalBus } from "../signals/signalBus";
+import {
+  encodeTm1637Number,
+  encodeTm1637Text,
+  formatTm1637Text,
+  type Tm1637DisplayData,
+} from "./tm1637Font";
+
+export interface Tm1637RuntimeOutput extends Tm1637DisplayData {
+  clkPin: string;
+  dioPin: string;
+}
 
 export const ARDUINO_PWM_PINS = new Set(["3", "5", "6", "9", "10", "11"]);
 
@@ -247,6 +258,8 @@ export class ArduinoSimulationRunner {
   private pinModes: Record<string, number> = {}; // 0: INPUT, 1: OUTPUT, 2: INPUT_PULLUP
   private lcdText: { row1: string; row2: string } | null = null;
   private lcdCursorRow = 0;
+  private tm1637Objects: Record<string, { clkPin: string; dioPin: string }> = {};
+  private tm1637Output: Tm1637RuntimeOutput | null = null;
 
   private digitalInputs: Record<string, boolean> = {};
   private analogInputs: Record<string, number> = {};
@@ -259,6 +272,7 @@ export class ArduinoSimulationRunner {
   private loopBody: string = "";
   private loopSegments: { code: string; delayExpr: string | null; isMicroseconds: boolean }[] = [];
   private loopSegmentIndex = 0;
+  private loopScope: Record<string, any> = {};
   private virtualTimeUs: number = 0;
   private delayUntilUs: number = 0;
   private activePins: Set<string> = new Set();
@@ -355,6 +369,15 @@ export class ArduinoSimulationRunner {
     return this.lcdText ? { ...this.lcdText } : null;
   }
 
+  public getTm1637Output(): Tm1637RuntimeOutput | null {
+    return this.tm1637Output
+      ? {
+          ...this.tm1637Output,
+          segments: [...this.tm1637Output.segments] as [number, number, number, number],
+        }
+      : null;
+  }
+
   public getVirtualTimeUs(): number {
     return this.virtualTimeUs;
   }
@@ -396,20 +419,46 @@ export class ArduinoSimulationRunner {
       return source;
     }
 
-    const forRegex = /for\s*\(\s*(?:int\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(-?\d+)\s*;\s*\1\s*(<=|<|>=|>|!=)\s*(-?\d+)\s*;\s*\1\s*(\+=|-=|\+\+|--)(?:\s*(\d+))?\s*\)\s*\{([^}]+)\}/g;
+    const headerRegex =
+      /for\s*\(\s*(?:int\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(-?\d+)\s*;\s*\1\s*(<=|<|>=|>|!=)\s*(-?\d+)\s*;\s*\1\s*(\+=|-=|\+\+|--)(?:\s*(\d+))?\s*\)\s*\{/g;
 
-    return source.replace(forRegex, (_, varName, startStr, op, endStr, stepOp, stepValStr, body) => {
-      const start = parseInt(startStr, 10);
-      const end = parseInt(endStr, 10);
+    let out = "";
+    let cursor = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = headerRegex.exec(source)) !== null) {
+      out += source.slice(cursor, match.index);
+      const bodyStart = match.index + match[0].length;
+      let i = bodyStart;
+      let depth = 1;
+      while (i < source.length && depth > 0) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}") depth--;
+        i++;
+      }
+      if (depth !== 0) {
+        out += source.slice(match.index);
+        cursor = source.length;
+        break;
+      }
+
+      const body = source.slice(bodyStart, i - 1);
+      cursor = i;
+      headerRegex.lastIndex = i;
+
+      if (!/delay/i.test(body)) {
+        out += match[0] + body + "}";
+        continue;
+      }
+
+      const [, varName, startStr, op, endStr, stepOp, stepValStr] = match;
+      const start = parseInt(startStr!, 10);
+      const end = parseInt(endStr!, 10);
       let step = 1;
       if (stepOp === "++") step = 1;
       else if (stepOp === "--") step = -1;
       else if (stepOp === "+=") step = parseInt(stepValStr || "1", 10);
       else if (stepOp === "-=") step = -parseInt(stepValStr || "1", 10);
-
-      const unrolled: string[] = [];
-      let current = start;
-      let safety = 200;
 
       const checkCondition = (val: number): boolean => {
         if (op === "<=") return val <= end;
@@ -420,17 +469,21 @@ export class ArduinoSimulationRunner {
         return false;
       };
 
-      unrolled.push(`int ${varName} = ${current};`);
-
+      const unrolled: string[] = [`int ${varName} = ${start};`];
+      let current = start;
+      let safety = 200;
+      const reVar = new RegExp(`\\b${varName}\\b`, "g");
       while (checkCondition(current) && safety-- > 0) {
-        const reVar = new RegExp(`\\b${varName}\\b`, "g");
         unrolled.push(body.replace(reVar, String(current)));
         current += step;
         unrolled.push(`${varName} = ${current};`);
       }
 
-      return unrolled.join("\n");
-    });
+      out += unrolled.join("\n");
+    }
+
+    out += source.slice(cursor);
+    return out;
   }
 
   private buildLoopSegments(source: string): { code: string; delayExpr: string | null; isMicroseconds: boolean }[] {
@@ -491,19 +544,23 @@ export class ArduinoSimulationRunner {
   public stepExecution() {
     if (!this.isRunning || this.loopSegments.length === 0) return;
 
-    const seg = this.loopSegments[this.loopSegmentIndex % this.loopSegments.length];
+    const segIdx = this.loopSegmentIndex % this.loopSegments.length;
+    if (segIdx === 0) {
+      this.loopScope = {};
+    }
+    const seg = this.loopSegments[segIdx];
     if (!seg) return;
 
     this.loopSegmentIndex = (this.loopSegmentIndex + 1) % this.loopSegments.length;
 
     if (seg.code && seg.code.trim()) {
-      this.executeBlock(seg.code, {});
+      this.executeBlock(seg.code, this.loopScope);
     }
 
     let rawDelayMs = 30;
     if (seg.delayExpr) {
       try {
-        const evaluated = Number(this.evaluateExpression(seg.delayExpr, {}));
+        const evaluated = Number(this.evaluateExpression(seg.delayExpr, this.loopScope));
         if (!isNaN(evaluated) && evaluated >= 0) {
           rawDelayMs = seg.isMicroseconds ? Math.max(1, Math.round(evaluated / 1000)) : evaluated;
         }
@@ -562,11 +619,26 @@ export class ArduinoSimulationRunner {
       SSD1306_WHITE: 1,
       WHITE: 1,
       SSD1306_SWITCHCAPVCC: 2,
+      SEG_A: 0x01,
+      SEG_B: 0x02,
+      SEG_C: 0x04,
+      SEG_D: 0x08,
+      SEG_E: 0x10,
+      SEG_F: 0x20,
+      SEG_G: 0x40,
+      SEG_DP: 0x80,
+      BRIGHT_TYPICAL: 2,
+      BRIGHT_DARKEST: 0,
+      BRIGHTEST: 7,
+      POINT_ON: 1,
+      POINT_OFF: 0,
       true: true,
       false: false,
     };
     this.functions = {};
     this.servoPins = {};
+    this.tm1637Objects = {};
+    this.tm1637Output = null;
 
     if (this.onSerialLogCallback) {
       this.onSerialLogCallback("[Boot] Astronics Alpha reset (ATmega328P @ 16MHz). Core initialized.");
@@ -583,6 +655,7 @@ export class ArduinoSimulationRunner {
     }
 
     this.loopSegmentIndex = 0;
+    this.loopScope = {};
     this.loopBody = this.functions["loop"]?.body ?? "";
     this.loopSegments = this.buildLoopSegments(this.loopBody);
   }
@@ -599,11 +672,15 @@ export class ArduinoSimulationRunner {
 
     let maxSegments = Math.min(64, this.loopSegments.length * 2);
     while (maxSegments > 0 && this.virtualTimeUs >= this.delayUntilUs) {
-      const seg = this.loopSegments[this.loopSegmentIndex % this.loopSegments.length];
+      const segIdx = this.loopSegmentIndex % this.loopSegments.length;
+      if (segIdx === 0) {
+        this.loopScope = {};
+      }
+      const seg = this.loopSegments[segIdx];
       if (!seg) break;
 
       if (seg.code && seg.code.trim()) {
-        this.executeBlock(seg.code, {});
+        this.executeBlock(seg.code, this.loopScope);
       }
 
       this.loopSegmentIndex = (this.loopSegmentIndex + 1) % this.loopSegments.length;
@@ -612,7 +689,7 @@ export class ArduinoSimulationRunner {
       if (seg.delayExpr) {
         let delayUs = 0;
         try {
-          const evaluated = Number(this.evaluateExpression(seg.delayExpr, {}));
+          const evaluated = Number(this.evaluateExpression(seg.delayExpr, this.loopScope));
           if (!isNaN(evaluated) && evaluated > 0) {
             delayUs = seg.isMicroseconds ? evaluated : evaluated * 1000;
           }
@@ -659,6 +736,8 @@ export class ArduinoSimulationRunner {
     this.pwmValues = {};
     this.activePins.clear();
     this.lcdText = null;
+    this.tm1637Objects = {};
+    this.tm1637Output = null;
     this.rxBuffer = [];
     if (this.onPinChangeCallback) {
       this.onPinChangeCallback(this.pinStates);
@@ -678,6 +757,20 @@ export class ArduinoSimulationRunner {
     while (i < len) {
       while (i < len && /\s/.test(source[i]!)) i++;
       if (i >= len) break;
+
+      // Consume preprocessor directives (#include, #define, etc.) line-by-line since they lack ';'
+      if (source[i] === "#") {
+        const nlIdx = source.indexOf("\n", i);
+        const lineEnd = nlIdx === -1 ? len : nlIdx;
+        const ppLine = source.substring(i, lineEnd).trim();
+        const defMatch = ppLine.match(/^#define\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s+([\s\S]+))?$/);
+        if (defMatch && defMatch[1]) {
+          this.globals[defMatch[1]] =
+            defMatch[2] !== undefined ? this.evaluateExpression(defMatch[2].trim(), this.globals) : 1;
+        }
+        i = nlIdx === -1 ? len : nlIdx + 1;
+        continue;
+      }
 
       // Check if function definition: [type] name(params) { body }
       const fnHeader = source.substring(i).match(/^(?:void|int|bool|boolean|float|double|char|String|long|byte|uint8_t)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*\{/);
@@ -820,13 +913,30 @@ export class ArduinoSimulationRunner {
       String(Math.max(Number(this.evaluateExpression(a, localScope)), Number(this.evaluateExpression(b, localScope))))
     );
 
+    // User-defined function calls inside expressions (e.g. readDistanceCM())
+    for (const fnName of Object.keys(this.functions)) {
+      const fnCallRe = new RegExp(`\\b${fnName}\\s*\\(\\s*([^)]*)\\s*\\)`, "g");
+      clean = clean.replace(fnCallRe, (_, rawArgsStr) => {
+        const args = rawArgsStr.trim()
+          ? String(rawArgsStr)
+              .split(",")
+              .map((a) => this.evaluateExpression(a, localScope))
+          : [];
+        const result = this.executeFunction(fnName, args);
+        if (typeof result === "string" || Array.isArray(result)) {
+          return JSON.stringify(result);
+        }
+        return result !== undefined ? String(result) : "0";
+      });
+    }
+
     // Substitute known variables (local scope first, then globals)
     const combined = { ...this.globals, ...localScope };
     const sortedKeys = Object.keys(combined).sort((a, b) => b.length - a.length);
     for (const key of sortedKeys) {
       const re = new RegExp(`\\b${key}\\b`, "g");
       const val = combined[key];
-      if (typeof val === "string") {
+      if (typeof val === "string" || Array.isArray(val)) {
         clean = clean.replace(re, JSON.stringify(val));
       } else {
         clean = clean.replace(re, String(val));
@@ -992,6 +1102,200 @@ export class ArduinoSimulationRunner {
       return;
     }
 
+    // 8B. TM1637 4-Digit 7-Segment Display Constructor:
+    //     TM1637Display display(CLK, DIO); / TM1637 tm(CLK, DIO); / SevenSegmentTM1637 disp(CLK, DIO);
+    const tmCtor = s.match(
+      /^(?:TM1637Display|TM1637|SevenSegmentTM1637)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)$/
+    );
+    if (tmCtor && tmCtor[1] && tmCtor[2] && tmCtor[3]) {
+      const objName = tmCtor[1];
+      const clkPin = toCanonicalBoardPinId(this.resolvePin(this.evaluateExpression(tmCtor[2], scope)));
+      const dioPin = toCanonicalBoardPinId(this.resolvePin(this.evaluateExpression(tmCtor[3], scope)));
+      this.recordActivePin(clkPin);
+      this.recordActivePin(dioPin);
+      this.tm1637Objects[objName] = { clkPin, dioPin };
+      if (!this.tm1637Output) {
+        this.tm1637Output = {
+          clkPin,
+          dioPin,
+          segments: [0, 0, 0, 0],
+          colon: false,
+          brightness: 7,
+          text: "    ",
+        };
+      }
+      return;
+    }
+
+    // 8C. TM1637 Display Object Method Calls (must precede generic lcd/oled/display branch)
+    const tmMethod = s.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([\s\S]*)\)$/);
+    if (tmMethod && tmMethod[1] && tmMethod[2] && this.tm1637Objects[tmMethod[1]]) {
+      const tmCfg = this.tm1637Objects[tmMethod[1]]!;
+      const methodName = tmMethod[2];
+      const rawArgs = tmMethod[3]?.trim() ?? "";
+      const argsList = rawArgs
+        ? rawArgs.split(/,(?![^{]*\})/).map((a) => a.trim())
+        : [];
+      const curr = this.tm1637Output ?? {
+        clkPin: tmCfg.clkPin,
+        dioPin: tmCfg.dioPin,
+        segments: [0, 0, 0, 0] as [number, number, number, number],
+        colon: false,
+        brightness: 7,
+        text: "    ",
+      };
+
+      const ensureOutput = (next: Tm1637RuntimeOutput) => {
+        this.tm1637Output = {
+          ...next,
+          clkPin: tmCfg.clkPin,
+          dioPin: tmCfg.dioPin,
+          text: formatTm1637Text(next.segments, next.colon),
+        };
+      };
+
+      if (methodName === "init" || methodName === "begin") {
+        ensureOutput(curr);
+        return;
+      }
+      if (methodName === "set") {
+        const b = argsList[0] ? Number(this.evaluateExpression(argsList[0], scope)) : curr.brightness;
+        ensureOutput({ ...curr, brightness: Number.isFinite(b) ? Math.max(0, Math.min(7, b)) : curr.brightness });
+        return;
+      }
+      if (methodName === "setBrightness") {
+        const b = argsList[0] ? Number(this.evaluateExpression(argsList[0], scope)) : 7;
+        const on = argsList[1] !== undefined ? Boolean(this.evaluateExpression(argsList[1], scope)) : true;
+        ensureOutput({
+          ...curr,
+          brightness: on ? (Number.isFinite(b) ? Math.max(0, Math.min(7, b & 0x07)) : 7) : 0,
+        });
+        return;
+      }
+      if (methodName === "clear" || methodName === "clearDisplay") {
+        ensureOutput({
+          ...curr,
+          segments: [0, 0, 0, 0],
+          colon: false,
+        });
+        return;
+      }
+      if (methodName === "point") {
+        const on = argsList[0] !== undefined ? Boolean(this.evaluateExpression(argsList[0], scope)) : true;
+        ensureOutput({ ...curr, colon: on });
+        return;
+      }
+      if (methodName === "setColonOn") {
+        const on = argsList[0] !== undefined ? Boolean(this.evaluateExpression(argsList[0], scope)) : true;
+        ensureOutput({ ...curr, colon: on });
+        return;
+      }
+      if (methodName === "showNumberDec") {
+        const val = argsList[0] ? Number(this.evaluateExpression(argsList[0], scope)) : 0;
+        const leadingZero = argsList[1] !== undefined ? Boolean(this.evaluateExpression(argsList[1], scope)) : false;
+        const length = argsList[2] !== undefined ? Number(this.evaluateExpression(argsList[2], scope)) : 4;
+        const pos = argsList[3] !== undefined ? Number(this.evaluateExpression(argsList[3], scope)) : 0;
+        const encoded = encodeTm1637Number(val, {
+          base: 10,
+          leadingZero,
+          length,
+          pos,
+          dotsMask: curr.colon ? 0x40 : 0,
+          brightness: curr.brightness,
+          prevSegments: curr.segments,
+        });
+        ensureOutput({ ...curr, segments: encoded.segments });
+        return;
+      }
+      if (methodName === "showNumberDecEx" || methodName === "showNumberHexEx") {
+        const val = argsList[0] ? Number(this.evaluateExpression(argsList[0], scope)) : 0;
+        const dotsMask = argsList[1] !== undefined ? Number(this.evaluateExpression(argsList[1], scope)) : 0;
+        const leadingZero = argsList[2] !== undefined ? Boolean(this.evaluateExpression(argsList[2], scope)) : false;
+        const length = argsList[3] !== undefined ? Number(this.evaluateExpression(argsList[3], scope)) : 4;
+        const pos = argsList[4] !== undefined ? Number(this.evaluateExpression(argsList[4], scope)) : 0;
+        const encoded = encodeTm1637Number(val, {
+          base: methodName === "showNumberHexEx" ? 16 : 10,
+          leadingZero,
+          length,
+          pos,
+          dotsMask,
+          brightness: curr.brightness,
+          prevSegments: curr.segments,
+        });
+        ensureOutput({ ...curr, segments: encoded.segments, colon: encoded.colon });
+        return;
+      }
+      if (methodName === "displayNum") {
+        const val = argsList[0] ? Number(this.evaluateExpression(argsList[0], scope)) : 0;
+        const encoded = encodeTm1637Number(val, {
+          base: 10,
+          leadingZero: false,
+          length: 4,
+          pos: 0,
+          dotsMask: curr.colon ? 0x40 : 0,
+          brightness: curr.brightness,
+          prevSegments: curr.segments,
+        });
+        ensureOutput({ ...curr, segments: encoded.segments });
+        return;
+      }
+      if (methodName === "display") {
+        const pos = argsList[0] ? Math.max(0, Math.min(3, Number(this.evaluateExpression(argsList[0], scope)))) : 0;
+        const digitVal = argsList[1] !== undefined ? this.evaluateExpression(argsList[1], scope) : 0;
+        const nextSegs = [...curr.segments] as [number, number, number, number];
+        const ch = typeof digitVal === "number" ? Math.abs(Math.trunc(digitVal)).toString(16).toUpperCase().slice(-1) : String(digitVal).slice(0, 1);
+        const encodedSingle = encodeTm1637Text(ch, curr.colon, curr.brightness);
+        nextSegs[pos] = encodedSingle.segments[3] ?? 0;
+        ensureOutput({ ...curr, segments: nextSegs });
+        return;
+      }
+      if (methodName === "setSegments") {
+        const rawArrExpr = argsList[0] ?? "[]";
+        let arrVal: unknown;
+        if (rawArrExpr.startsWith("{") && rawArrExpr.endsWith("}")) {
+          arrVal = rawArrExpr
+            .slice(1, -1)
+            .split(",")
+            .map((item) => Number(this.evaluateExpression(item, scope)) & 0xff);
+        } else {
+          arrVal = this.evaluateExpression(rawArrExpr, scope);
+        }
+        const length = argsList[1] !== undefined ? Number(this.evaluateExpression(argsList[1], scope)) : 4;
+        const pos = argsList[2] !== undefined ? Number(this.evaluateExpression(argsList[2], scope)) : 0;
+        if (Array.isArray(arrVal)) {
+          const nextSegs = [...curr.segments] as [number, number, number, number];
+          let colonOn = curr.colon;
+          for (let i = 0; i < Math.min(length, arrVal.length); i++) {
+            const idx = pos + i;
+            if (idx >= 0 && idx < 4) {
+              const byteVal = Number(arrVal[i]) & 0xff;
+              nextSegs[idx] = byteVal & 0x7f;
+              if (idx === 1 && (byteVal & 0x80) !== 0) {
+                colonOn = true;
+              }
+            }
+          }
+          ensureOutput({ ...curr, segments: nextSegs, colon: colonOn });
+        }
+        return;
+      }
+      if (methodName === "printTime") {
+        const hh = argsList[0] !== undefined ? Math.max(0, Math.min(99, Math.trunc(Number(this.evaluateExpression(argsList[0], scope))))) : 0;
+        const mm = argsList[1] !== undefined ? Math.max(0, Math.min(99, Math.trunc(Number(this.evaluateExpression(argsList[1], scope))))) : 0;
+        const colon = argsList[2] !== undefined ? Boolean(this.evaluateExpression(argsList[2], scope)) : true;
+        const txt = `${String(hh).padStart(2, "0")}${colon ? ":" : ""}${String(mm).padStart(2, "0")}`;
+        const encoded = encodeTm1637Text(txt, colon, curr.brightness);
+        ensureOutput({ ...curr, segments: encoded.segments, colon: encoded.colon });
+        return;
+      }
+      if (methodName === "print" || methodName === "println") {
+        const val = argsList[0] !== undefined ? String(this.evaluateExpression(argsList[0], scope)) : "";
+        const encoded = encodeTm1637Text(val, val.includes(":") ? true : curr.colon, curr.brightness);
+        ensureOutput({ ...curr, segments: encoded.segments, colon: encoded.colon });
+        return;
+      }
+    }
+
     // 9. lcd/oled/display .begin(), .init(), .backlight(), .clear(), .clearDisplay(), .setCursor(c, r), .print/.println(val), .display()
     if (/(?:lcd|oled|display)\.(?:begin|init|backlight|setTextSize|setTextColor|display)\s*\(/i.test(s)) {
       return;
@@ -1049,11 +1353,31 @@ export class ArduinoSimulationRunner {
       return;
     }
 
-    // 10. Variable declaration: int x = 5;
-    const decl = s.match(/^(?:const\s+)?(?:int|float|double|bool|boolean|char|String|long|byte|uint8_t)\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=\s*([\s\S]+))?$/);
-    if (decl && decl[1]) {
-      const name = decl[1];
-      const val = decl[2] ? this.evaluateExpression(decl[2], scope) : 0;
+    // 10. Variable / Array declaration: int x = 5; or uint8_t data[] = { 0xff, 0x00 };
+    const arrDecl = s.match(
+      /^(?:const\s+)?(?:int|float|double|bool|boolean|char|String|long|byte|uint8_t|uint16_t)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\[\s*\d*\s*\](?:\s*=\s*\{([\s\S]*)\})?$/
+    );
+    if (arrDecl && arrDecl[1]) {
+      const name = arrDecl[1];
+      const items = arrDecl[2]
+        ? arrDecl[2].split(",").map((item) => this.evaluateExpression(item, scope))
+        : [];
+      scope[name] = items;
+      return;
+    }
+
+    const decl = s.match(/^(?:const\s+)?(int|float|double|bool|boolean|char|String|long|byte|uint8_t|uint16_t|short)\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*=\s*([\s\S]+))?$/);
+    if (decl && decl[1] && decl[2]) {
+      const varType = decl[1];
+      const name = decl[2];
+      let val = decl[3] ? this.evaluateExpression(decl[3], scope) : 0;
+      if (
+        typeof val === "number" &&
+        Number.isFinite(val) &&
+        /^(?:int|long|short|byte|uint8_t|uint16_t)$/.test(varType)
+      ) {
+        val = Math.trunc(val);
+      }
       scope[name] = val;
       return;
     }
@@ -1069,17 +1393,21 @@ export class ArduinoSimulationRunner {
     }
   }
 
-  private executeFunction(fnName: string, args: any[] = []) {
+  private executeFunction(fnName: string, args: any[] = []): any {
     const fn = this.functions[fnName];
-    if (!fn) return;
+    if (!fn) return undefined;
     const localScope: Record<string, any> = {};
     fn.params.forEach((param, idx) => {
       localScope[param] = args[idx] ?? 0;
     });
-    this.executeBlock(fn.body, localScope);
+    const res = this.executeBlock(fn.body, localScope);
+    return res.value;
   }
 
-  private executeBlock(code: string, scope: Record<string, any>) {
+  private executeBlock(
+    code: string,
+    scope: Record<string, any>
+  ): { returned: boolean; value: any } {
     let i = 0;
     const len = code.length;
 
@@ -1087,7 +1415,7 @@ export class ArduinoSimulationRunner {
       while (i < len && /\s/.test(code[i]!)) i++;
       if (i >= len) break;
 
-      // if (cond) { body } else if (cond) { body } else { body }
+      // if (cond) { body } else { body }  OR  single-statement if (cond) stmt;
       if (code.startsWith("if", i) && /\W/.test(code[i + 2] || "")) {
         i += 2;
         while (i < len && /\s/.test(code[i]!)) i++;
@@ -1133,9 +1461,22 @@ export class ArduinoSimulationRunner {
 
             const condVal = Boolean(this.evaluateExpression(cond, scope));
             if (condVal) {
-              this.executeBlock(ifBody, scope);
+              const res = this.executeBlock(ifBody, scope);
+              if (res.returned) return res;
             } else if (elseBody) {
-              this.executeBlock(elseBody, scope);
+              const res = this.executeBlock(elseBody, scope);
+              if (res.returned) return res;
+            }
+            continue;
+          } else {
+            // Single-statement braceless `if (cond) stmt;` (e.g. `if (duration == 0) return -1;`)
+            const singleStart = i;
+            while (i < len && code[i] !== ";") i++;
+            const singleStmt = code.substring(singleStart, i).trim();
+            if (i < len && code[i] === ";") i++;
+            if (Boolean(this.evaluateExpression(cond, scope)) && singleStmt) {
+              const res = this.executeBlock(`${singleStmt};`, scope);
+              if (res.returned) return res;
             }
             continue;
           }
@@ -1167,7 +1508,8 @@ export class ArduinoSimulationRunner {
             const whileBody = code.substring(bodyStart, i - 1);
             let safety = 200;
             while (Boolean(this.evaluateExpression(cond, scope)) && safety-- > 0) {
-              this.executeBlock(whileBody, scope);
+              const res = this.executeBlock(whileBody, scope);
+              if (res.returned) return res;
             }
             continue;
           }
@@ -1209,7 +1551,8 @@ export class ArduinoSimulationRunner {
 
             let safety = 300;
             while (Boolean(this.evaluateExpression(condExpr, scope)) && safety-- > 0) {
-              this.executeBlock(forBody, scope);
+              const res = this.executeBlock(forBody, scope);
+              if (res.returned) return res;
               if (postStmt) {
                 this.executeStatement(postStmt, scope);
               }
@@ -1222,10 +1565,19 @@ export class ArduinoSimulationRunner {
       // Regular statement terminated by ';'
       const stmtStart = i;
       while (i < len && code[i] !== ";") i++;
-      const stmt = code.substring(stmtStart, i);
-      this.executeStatement(stmt, scope);
+      const stmt = code.substring(stmtStart, i).trim();
       if (i < len && code[i] === ";") i++;
+
+      const retMatch = stmt.match(/^return(?:\s+([\s\S]+))?$/);
+      if (retMatch) {
+        const retVal = retMatch[1] ? this.evaluateExpression(retMatch[1], scope) : undefined;
+        return { returned: true, value: retVal };
+      }
+
+      this.executeStatement(stmt, scope);
     }
+
+    return { returned: false, value: undefined };
   }
 }
 

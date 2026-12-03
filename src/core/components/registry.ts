@@ -670,6 +670,41 @@ export const componentRegistry: ComponentDefinition[] = [
   },
 
   {
+    id: "tm1637",
+    name: "4-Digit Display (TM1637)",
+    category: "display",
+    description: "TM1637 4-digit 7-segment LED clock display module (3642BH) with 2-wire CLK/DIO control",
+    aliases: ["tm1637", "7-segment", "seven-segment", "4-digit", "clock", "3642bh", "display"],
+    simulationScope: "full",
+
+    pins: [
+      { id: "clk", label: "CLK", type: "signal" },
+      { id: "dio", label: "DIO", type: "signal" },
+      { id: "vcc", label: "VCC", type: "power" },
+      { id: "gnd", label: "GND", type: "ground" },
+    ],
+
+    properties: {
+      displayText: {
+        type: "string",
+        default: "12:00",
+      },
+      colon: {
+        type: "boolean",
+        default: true,
+      },
+      brightness: {
+        type: "number",
+        default: 7,
+      },
+    },
+
+    simulation: {
+      supported: true,
+    },
+  },
+
+  {
     id: "pir-sensor",
     name: "PIR Motion Sensor",
     category: "sensor",

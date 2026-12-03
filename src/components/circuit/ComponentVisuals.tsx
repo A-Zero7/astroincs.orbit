@@ -1,6 +1,11 @@
 import React from "react";
 import type { CircuitComponent } from "../../core/types/circuit";
 import { cinematicAudio } from "../../core/audio/cinematicLaunchAudio";
+import {
+  encodeTm1637Text,
+  TM1637_SEGMENT_POLYGONS,
+  type Tm1637DisplayData,
+} from "../../core/simulation/tm1637Font";
 
 export interface ComponentVisualProps {
   component: CircuitComponent;
@@ -17,6 +22,7 @@ export interface ComponentVisualProps {
   activeChannels?: { red?: boolean; green?: boolean; blue?: boolean } | undefined;
   servoAngle?: number | undefined;
   lcdText?: { row1?: string; row2?: string } | undefined;
+  tm1637Output?: Tm1637DisplayData | undefined;
   highlightPowerRails?: boolean | undefined;
   showPinLabels?: boolean | undefined;
 }
@@ -782,9 +788,8 @@ export function BuzzerVisual({
   selectedPinId,
   onPinClick,
   registerPinRef,
-  isActive: propIsActive = false,
+  isActive = false,
 }: ComponentVisualProps) {
-  const isActive = propIsActive || Boolean(component.properties["isPlaying"]);
   return (
     <div className="orbit-custom-component orbit-buzzer-component">
       <svg viewBox="0 0 100 100" width="100" height="100">
@@ -2566,8 +2571,10 @@ export function PirSensorVisual({
   onPinClick,
   registerPinRef,
   onPropertyChange,
+  isActive = false,
 }: ComponentVisualProps) {
   const motion = (component.properties["motionDetected"] as boolean) ?? false;
+  const activeMotion = isActive && motion;
 
   return (
     <div className="orbit-custom-component orbit-pir-component">
@@ -2576,7 +2583,7 @@ export function PirSensorVisual({
         <rect x="18" y="18" width="74" height="66" rx="4" fill="#0284c7" stroke="#0369a1" strokeWidth="1.5" />
 
         {/* Active Infrared Motion Sensing Waves */}
-        {motion && (
+        {activeMotion && (
           <g stroke="#ef4444" fill="none">
             <circle cx="55" cy="46" r="10">
               <animate attributeName="r" values="8;36" dur="1.1s" repeatCount="indefinite" />
@@ -2602,8 +2609,8 @@ export function PirSensorVisual({
           <circle cx="55" cy="46" r="26" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.5" />
           <circle cx="55" cy="46" r="20" fill="none" stroke="#e2e8f0" strokeWidth="1" strokeDasharray="3 3" />
           <circle cx="55" cy="46" r="14" fill="none" stroke="#cbd5e1" strokeWidth="1" strokeDasharray="2 2" />
-          <circle cx="55" cy="46" r={motion ? 6.5 : 5} fill={motion ? "#ef4444" : "#94a3b8"}>
-            {motion && <animate attributeName="opacity" values="1;0.4;1" dur="0.6s" repeatCount="indefinite" />}
+          <circle cx="55" cy="46" r={activeMotion ? 6.5 : 5} fill={activeMotion ? "#ef4444" : "#94a3b8"}>
+            {activeMotion && <animate attributeName="opacity" values="1;0.4;1" dur="0.6s" repeatCount="indefinite" />}
           </circle>
         </g>
 
@@ -3331,5 +3338,292 @@ export function KeypadIcon() {
       <circle cx="13.5" cy="16.5" r="1.2" fill="#cbd5e1" />
       <circle cx="16.5" cy="16.5" r="1.2" fill="#38bdf8" />
     </svg>
+  );
+}
+
+/* =========================================================
+   22. 4-DIGIT 7-SEGMENT DISPLAY CLOCK MODULE (TM1637 / 3642BH)
+   Exact top-down visual matching reference: blue PCB, 4 mounting
+   holes, white-rimmed 3642BH dark module, beveled slanted red
+   7-segment digits + center colon, J1 right-angle CLK/DIO/VCC/GND
+   ========================================================= */
+export function Tm1637Visual({
+  component,
+  selectedPinId,
+  onPinClick,
+  registerPinRef,
+  isActive = false,
+  tm1637Output,
+}: ComponentVisualProps) {
+  const fallbackText = String(component.properties["displayText"] ?? "12:00");
+  const fallbackColon = component.properties["colon"] !== false;
+  const fallbackBrightness =
+    typeof component.properties["brightness"] === "number"
+      ? component.properties["brightness"]
+      : 7;
+
+  const activeData =
+    tm1637Output ??
+    encodeTm1637Text(fallbackText, fallbackColon, fallbackBrightness);
+
+  const isDisplayLit = Boolean(isActive);
+  const brightnessFactor = Math.max(0.28, Math.min(1, (activeData.brightness + 1) / 8));
+  const litColor = "#ff2b2b";
+  const litHighlight = "#ff7878";
+  const unlitColor = "#b5b8be";
+
+  const TM1637_PINS = [
+    { id: "clk", label: "CLK", y: 30, title: "TM1637 Clock Input (Digital GPIO)" },
+    { id: "dio", label: "DIO", y: 44, title: "TM1637 Data I/O (Digital GPIO)" },
+    { id: "vcc", label: "VCC", y: 58, title: "Power Supply (+3.3V / +5V)" },
+    { id: "gnd", label: "GND", y: 72, title: "Common Ground (0V)" },
+  ];
+
+  // Digit slot X coordinates inside the 112x54 dark display face (x=25..137)
+  const digitXs = [31, 55, 86, 110];
+  const digitScale = 0.56;
+  const digitY = 30.5;
+
+  return (
+    <div className="orbit-custom-component orbit-tm1637-component">
+      <svg viewBox="0 0 196 100" width="196" height="100">
+        {/* 1. Royal Blue PCB Body */}
+        <rect
+          x="4"
+          y="6"
+          width="154"
+          height="88"
+          rx="6"
+          fill="#0b5ca8"
+          stroke="#073d73"
+          strokeWidth="1.5"
+        />
+        <rect
+          x="6"
+          y="8"
+          width="150"
+          height="84"
+          rx="4.5"
+          fill="none"
+          stroke="rgba(147, 197, 253, 0.25)"
+          strokeWidth="0.8"
+        />
+
+        {/* Subtle PCB copper traces under solder mask */}
+        <path
+          d="M 40 20 L 40 14 L 116 14 L 116 20 M 138 30 L 145 30 M 138 44 L 145 44 M 138 58 L 145 58 M 138 72 L 145 72"
+          fill="none"
+          stroke="#0f70c7"
+          strokeWidth="1.2"
+          opacity="0.8"
+        />
+
+        {/* 4 Corner Mounting Holes (silver/white annular ring + dark drill center) */}
+        {[
+          { cx: 12, cy: 14 },
+          { cx: 150, cy: 14 },
+          { cx: 12, cy: 86 },
+          { cx: 150, cy: 86 },
+        ].map((hole, idx) => (
+          <g key={idx}>
+            <circle cx={hole.cx} cy={hole.cy} r="5.2" fill="#e2e8f0" stroke="#64748b" strokeWidth="0.7" />
+            <circle cx={hole.cx} cy={hole.cy} r="3.2" fill="#07121e" />
+          </g>
+        ))}
+
+        {/* Silkscreen "U1", "J1", and "4-Digit Display  v1.0" matching real PCB */}
+        <text
+          x="76"
+          y="18.5"
+          fill="#e2e8f0"
+          fontSize="5.5"
+          fontFamily="monospace"
+          fontWeight="700"
+          textAnchor="middle"
+        >
+          U1
+        </text>
+        <text
+          x="148"
+          y="22.5"
+          fill="#e2e8f0"
+          fontSize="5.5"
+          fontFamily="monospace"
+          fontWeight="700"
+          textAnchor="middle"
+        >
+          J1
+        </text>
+        <text
+          x="69"
+          y="90.5"
+          fill="#f1f5f9"
+          fontSize="6.6"
+          fontFamily="monospace"
+          fontWeight="700"
+          textAnchor="middle"
+          letterSpacing="0.3"
+        >
+          4-Digit Display
+        </text>
+        <text
+          x="121"
+          y="90.5"
+          fill="#f1f5f9"
+          fontSize="5.8"
+          fontFamily="monospace"
+          fontWeight="700"
+          textAnchor="middle"
+        >
+          v1.0
+        </text>
+
+        {/* 2. White-Walled 3642BH Display Package & Dark Matte Front Face */}
+        <rect
+          x="24"
+          y="22"
+          width="114"
+          height="57"
+          rx="1.5"
+          fill="#f1f5f9"
+          stroke="#cbd5e1"
+          strokeWidth="0.9"
+        />
+        <rect
+          x="25.5"
+          y="23.5"
+          width="111"
+          height="54"
+          rx="1"
+          fill="#1b1c20"
+          stroke="#0f172a"
+          strokeWidth="0.6"
+        />
+
+        {/* 3. Authentic Beveled & Slanted 4-Digit 7-Segment LEDs + Center Colon */}
+        {digitXs.map((dx, digitIdx) => {
+          const mask = isDisplayLit ? activeData.segments[digitIdx] ?? 0 : 0;
+          return (
+            <g
+              key={digitIdx}
+              transform={`translate(${dx}, ${digitY}) skewX(-8) scale(${digitScale})`}
+            >
+              {TM1637_SEGMENT_POLYGONS.map((seg) => {
+                const isSegOn = isDisplayLit && (mask & seg.bit) !== 0;
+                const pts = seg.points.map(([px, py]) => `${px},${py}`).join(" ");
+                return (
+                  <polygon
+                    key={seg.key}
+                    points={pts}
+                    fill={isSegOn ? litColor : unlitColor}
+                    fillOpacity={isSegOn ? brightnessFactor : 0.78}
+                    stroke={isSegOn ? litHighlight : "#26282e"}
+                    strokeWidth={isSegOn ? 0.65 : 0.45}
+                  />
+                );
+              })}
+            </g>
+          );
+        })}
+
+        {/* Center Clock Colon (Two Dots Between Digit 2 and Digit 3) */}
+        {[43, 56].map((cy, idx) => {
+          const isColonOn = isDisplayLit && activeData.colon;
+          return (
+            <circle
+              key={idx}
+              cx={idx === 0 ? 78.6 : 77.2}
+              cy={cy}
+              r="2.1"
+              fill={isColonOn ? litColor : unlitColor}
+              fillOpacity={isColonOn ? brightnessFactor : 0.78}
+              stroke={isColonOn ? litHighlight : "#26282e"}
+              strokeWidth="0.45"
+            />
+          );
+        })}
+
+        {/* 4. Right-Side Black Header Shroud + 4 Horizontal Male Pins (CLK, DIO, VCC, GND) */}
+        <rect
+          x="143"
+          y="24.5"
+          width="9"
+          height="53"
+          rx="1"
+          fill="#18181b"
+          stroke="#09090b"
+          strokeWidth="0.8"
+        />
+
+        {TM1637_PINS.map((pin) => {
+          const isSelected = selectedPinId === pin.id;
+          return (
+            <g key={pin.id}>
+              {/* Black plastic separator rib */}
+              <rect x="143.5" y={pin.y - 4.5} width="8" height="9" rx="0.5" fill="#27272a" />
+              {/* Solder pad on PCB */}
+              <circle cx="147.5" cy={pin.y} r="2.6" fill="#ca8a04" stroke="#eab308" strokeWidth="0.6" />
+              {/* Metallic horizontal male pin extending right */}
+              <rect
+                x="148"
+                y={pin.y - 1.35}
+                width="36"
+                height="2.7"
+                rx="0.5"
+                fill="#cbd5e1"
+                stroke="#64748b"
+                strokeWidth="0.4"
+              />
+              {/* Interactive Pin Hotspot at tip */}
+              <g
+                transform={`translate(184, ${pin.y})`}
+                onClick={(e) => onPinClick(e, component.id, pin.id)}
+                style={{ cursor: "crosshair" }}
+                aria-label={`${pin.label} - ${pin.title}`}
+              >
+                <circle cx="0" cy="0" r="7.5" fill="transparent" />
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="3.2"
+                  fill={isSelected ? "#38bdf8" : "#94a3b8"}
+                  stroke="#0f172a"
+                  strokeWidth="0.8"
+                />
+                {isSelected && (
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="6.8"
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth="2"
+                    className="orbit-pin-selected-glow"
+                  />
+                )}
+                <text
+                  x="-11"
+                  y="-3.8"
+                  fill="#f8fafc"
+                  fontSize="5.2"
+                  fontFamily="monospace"
+                  fontWeight="700"
+                  textAnchor="end"
+                  style={{ paintOrder: "stroke", stroke: "#0b1220", strokeWidth: 1.6 }}
+                >
+                  {pin.label}
+                </text>
+                <foreignObject x="-5" y="-5" width="10" height="10" pointerEvents="none">
+                  <div
+                    ref={(el) => registerPinRef?.(`${component.id}:${pin.id}`, el)}
+                    style={{ width: 10, height: 10 }}
+                  />
+                </foreignObject>
+              </g>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }

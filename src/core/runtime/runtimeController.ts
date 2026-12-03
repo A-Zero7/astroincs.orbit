@@ -1,7 +1,7 @@
 import type { SimulationState, RuntimeStats, RuntimeEvent, RuntimeEventListener } from './runtimeTypes';
 import { projectStore } from '../project/projectStore';
 import { compilerService, type CompilationDiagnostic } from '../firmware/compilerService';
-import { ArduinoSimulationRunner, toCanonicalBoardPinId } from '../simulation/arduinoRuntime';
+import { ArduinoSimulationRunner, toCanonicalBoardPinId, type Tm1637RuntimeOutput } from '../simulation/arduinoRuntime';
 import { solveCircuitElectrically } from '../simulation/electricalSolver';
 import { solveCircuit, type CircuitSimulationState } from '../simulation/circuitSimulationEngine';
 import { signalBus } from '../signals/signalBus';
@@ -13,6 +13,7 @@ export interface FirmwareIoSnapshot {
   pwmOutputs: Record<string, number>;
   analogInputs: Record<string, number>;
   lcdText: { row1: string; row2: string } | null;
+  tm1637Output?: Tm1637RuntimeOutput | null;
   boardStates?: Record<
     string,
     {
@@ -21,6 +22,7 @@ export interface FirmwareIoSnapshot {
       pwmOutputs: Record<string, number>;
       analogInputs: Record<string, number>;
       lcdText: { row1: string; row2: string } | null;
+      tm1637Output?: Tm1637RuntimeOutput | null;
       activePins: string[];
     }
   >;
@@ -411,6 +413,7 @@ export class RuntimeController {
       const boardPinStates: Record<string, Record<string, boolean>> = {};
       const boardPwmValues: Record<string, Record<string, number>> = {};
       const boardLcdTexts: Record<string, { row1: string; row2: string } | null> = {};
+      const boardTm1637Outputs: Record<string, Tm1637RuntimeOutput | null> = {};
       const boardActivePins: Record<string, string[]> = {};
 
       let maxVirtualTimeUs = this.virtualTimeUs;
@@ -429,6 +432,7 @@ export class RuntimeController {
         boardPinStates[board.id] = runner.getPinStates();
         boardPwmValues[board.id] = runner.getPwmValues();
         boardLcdTexts[board.id] = runner.getLcdText();
+        boardTm1637Outputs[board.id] = runner.getTm1637Output();
         boardActivePins[board.id] = runner.getActivePins();
       }
 
@@ -439,6 +443,7 @@ export class RuntimeController {
       const focusPinStates = boardPinStates[focusBoardId] ?? {};
       const focusPwmValues = boardPwmValues[focusBoardId] ?? {};
       const focusLcdText = boardLcdTexts[focusBoardId] ?? null;
+      const focusTm1637Output = boardTm1637Outputs[focusBoardId] ?? null;
       const focusActivePins = boardActivePins[focusBoardId] ?? [];
 
       // 2. Solve shared circuit nodal equations across all placed boards
@@ -457,6 +462,10 @@ export class RuntimeController {
         focusLcdText ??
         Object.values(boardLcdTexts).find((t) => t !== null) ??
         undefined;
+      const anyTm1637 =
+        focusTm1637Output ??
+        Object.values(boardTm1637Outputs).find((t) => t !== null) ??
+        null;
 
       const simulationState = solveCircuit(
         components,
@@ -467,7 +476,9 @@ export class RuntimeController {
         focusPwmValues,
         anyLcd,
         boardPinStates,
-        boardPwmValues
+        boardPwmValues,
+        anyTm1637,
+        boardTm1637Outputs
       );
       this.latestSimulationState = simulationState;
 
@@ -567,6 +578,7 @@ export class RuntimeController {
           pwmOutputs: bPwms,
           analogInputs: bAnalogInputs,
           lcdText: boardLcdTexts[board.id] ?? null,
+          tm1637Output: boardTm1637Outputs[board.id] ?? null,
           activePins: (boardActivePins[board.id] ?? []).map(toCanonicalBoardPinId),
         };
       }
@@ -587,6 +599,7 @@ export class RuntimeController {
         pwmOutputs: focusPwmValues,
         analogInputs: focusState?.analogInputs ?? {},
         lcdText: focusLcdText,
+        tm1637Output: focusTm1637Output,
         boardStates,
       };
 

@@ -2110,6 +2110,170 @@ void loop() {
 };
 
 // =========================================================================
+// DIGITAL MEASURING SCALE (HC-SR04 Ultrasonic + TM1637 4-Digit Display)
+// =========================================================================
+const DIGITAL_MEASURING_SCALE_CODE = `#include <TM1637Display.h>
+
+// Pin Definitions
+#define TRIG_PIN 9
+#define ECHO_PIN 10
+#define CLK_PIN  2
+#define DIO_PIN  3
+
+TM1637Display display(CLK_PIN, DIO_PIN);
+
+// Custom "----" pattern for out-of-range readings
+const uint8_t OUT_OF_RANGE[] = {
+  SEG_G, SEG_G, SEG_G, SEG_G
+};
+
+void setup() {
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  
+  display.setBrightness(7); // Brightness: 0 (dim) to 7 (brightest)
+  display.clear();
+  
+  Serial.begin(9600); // Optional: view readings in Serial Monitor
+}
+
+// Function to get a single distance reading in cm
+long readDistanceCM() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  
+  // Timeout after 30ms (~500 cm max) so the code never hangs
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000);
+  
+  if (duration == 0) return -1; // No echo received
+  
+  // Speed of sound = 0.0343 cm/us (divide by 2 for round trip)
+  return (duration * 0.0343) / 2;
+}
+
+void loop() {
+  long total = 0;
+  int validReadings = 0;
+
+  // Take 5 readings and average them for a stable display
+  for (int i = 0; i < 5; i++) {
+    long dist = readDistanceCM();
+    if (dist >= 2 && dist <= 400) {
+      total += dist;
+      validReadings++;
+    }
+    delay(20);
+  }
+
+  if (validReadings > 0) {
+    int avgDistance = total / validReadings;
+    display.showNumberDec(avgDistance, false); // Show distance in cm
+    
+    Serial.print("Distance: ");
+    Serial.print(avgDistance);
+    Serial.println(" cm");
+  } else {
+    display.setSegments(OUT_OF_RANGE); // Show "----" if too close or too far
+    Serial.println("Out of range");
+  }
+
+  delay(100);
+}
+`;
+
+const PRESET_MEASURING_SCALE: ProjectPreset = {
+  id: "template-measuring-scale",
+  name: "Digital Measuring Scale",
+  description:
+    "Ultrasonic digital tape measure averaging 5 HC-SR04 echo samples onto a 4-digit TM1637 7-segment display with out-of-range fallback.",
+  boardName: "Astronics Alpha",
+  components: [
+    {
+      id: "alpha-scale-1",
+      type: "astronics-alpha",
+      name: "Astronics Alpha",
+      x: 60,
+      y: 120,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: "ultrasonic-scale-1",
+      type: "ultrasonic",
+      name: "HC-SR04 Ultrasonic",
+      x: 600,
+      y: 100,
+      rotation: 0,
+      properties: { distance: 50 },
+    },
+    {
+      id: "tm1637-scale-1",
+      type: "tm1637",
+      name: "TM1637 4-Digit Display",
+      x: 580,
+      y: 340,
+      rotation: 0,
+      properties: { displayText: "  50", colon: false, brightness: 7 },
+    },
+  ],
+  connections: [
+    {
+      id: "w-scale-us-vcc",
+      from: { componentId: "alpha-scale-1", pinId: "PWR_5V_1" },
+      to: { componentId: "ultrasonic-scale-1", pinId: "vcc" },
+      color: "#ef4444",
+    },
+    {
+      id: "w-scale-us-gnd",
+      from: { componentId: "alpha-scale-1", pinId: "PWR_GND_1" },
+      to: { componentId: "ultrasonic-scale-1", pinId: "gnd" },
+      color: "#1e293b",
+    },
+    {
+      id: "w-scale-us-trig",
+      from: { componentId: "alpha-scale-1", pinId: "D9" },
+      to: { componentId: "ultrasonic-scale-1", pinId: "trig" },
+      color: "#0284c7",
+    },
+    {
+      id: "w-scale-us-echo",
+      from: { componentId: "alpha-scale-1", pinId: "D10" },
+      to: { componentId: "ultrasonic-scale-1", pinId: "echo" },
+      color: "#38bdf8",
+    },
+    {
+      id: "w-scale-tm-vcc",
+      from: { componentId: "alpha-scale-1", pinId: "PWR_5V_2" },
+      to: { componentId: "tm1637-scale-1", pinId: "vcc" },
+      color: "#ef4444",
+    },
+    {
+      id: "w-scale-tm-gnd",
+      from: { componentId: "alpha-scale-1", pinId: "PWR_GND_2" },
+      to: { componentId: "tm1637-scale-1", pinId: "gnd" },
+      color: "#1e293b",
+    },
+    {
+      id: "w-scale-tm-clk",
+      from: { componentId: "alpha-scale-1", pinId: "D2" },
+      to: { componentId: "tm1637-scale-1", pinId: "clk" },
+      color: "#06b6d4",
+    },
+    {
+      id: "w-scale-tm-dio",
+      from: { componentId: "alpha-scale-1", pinId: "D3" },
+      to: { componentId: "tm1637-scale-1", pinId: "dio" },
+      color: "#22c55e",
+    },
+  ],
+  code: DIGITAL_MEASURING_SCALE_CODE,
+};
+
+// =========================================================================
 // EXPORTED MASTER REGISTRY OF ALL PROJECT STARTERS & TEMPLATES
 // =========================================================================
 function withOrthogonalRoutes(preset: ProjectPreset): ProjectPreset {
@@ -2132,6 +2296,7 @@ const ROUTED_SMART_HOME = withOrthogonalRoutes(PRESET_SMART_HOME);
 const ROUTED_TEMP_LOGGER = withOrthogonalRoutes(PRESET_TEMP_LOGGER);
 const ROUTED_PROJ_MOTOR = withOrthogonalRoutes(PRESET_PROJ_MOTOR);
 const ROUTED_LED_MATRIX = withOrthogonalRoutes(PRESET_LED_MATRIX);
+const ROUTED_MEASURING_SCALE = withOrthogonalRoutes(PRESET_MEASURING_SCALE);
 
 export const PROJECT_PRESETS: Record<string, ProjectPreset> = {
   // Primary Starters
@@ -2146,6 +2311,8 @@ export const PROJECT_PRESETS: Record<string, ProjectPreset> = {
 
   "template-theremin": ROUTED_THEREMIN,
   "template-servo-sweep": ROUTED_SERVO_SWEEP,
+  "template-measuring-scale": ROUTED_MEASURING_SCALE,
+  "template-scale": ROUTED_MEASURING_SCALE,
   "template-blank": ROUTED_BLANK,
 
   "template-motor": ROUTED_MOTOR,

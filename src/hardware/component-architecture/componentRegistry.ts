@@ -19,6 +19,7 @@ import {
 import {
   Lcd16x2Descriptor,
   OledDescriptor,
+  Tm1637Descriptor,
 } from "./models/displays";
 import {
   TransistorNpnDescriptor,
@@ -54,6 +55,7 @@ export const HARDWARE_COMPONENT_REGISTRY: Record<string, ComponentDescriptor> = 
   // Displays
   "lcd-16x2": Lcd16x2Descriptor,
   oled: OledDescriptor,
+  tm1637: Tm1637Descriptor,
 };
 
 export function getComponentDescriptor(type: string): ComponentDescriptor | undefined {

@@ -203,6 +203,20 @@ const renderComponentSymbol = (id: string) => {
           <line x1="15" y1="35" x2="49" y2="35" stroke="#ffffff" strokeWidth="2.5" strokeDasharray="3 1.5" />
         </svg>
       );
+    case "tm1637":
+      return (
+        <svg viewBox="0 0 64 64" className="comp-symbol-svg" fill="none">
+          <rect x="8" y="18" width="44" height="28" rx="2" fill="rgba(255,255,255,0.04)" stroke="#ffffff" strokeWidth="1.8" />
+          <rect x="14" y="23" width="32" height="18" fill="rgba(255,255,255,0.08)" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1" />
+          <path d="M18 28h4M18 32h4M18 36h4M25 28h4M25 32h4M25 36h4M33 28h4M33 32h4M33 36h4M40 28h4M40 32h4M40 36h4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="30" cy="30" r="1" fill="#ffffff" />
+          <circle cx="30" cy="34" r="1" fill="#ffffff" />
+          <line x1="52" y1="25" x2="58" y2="25" stroke="#ffffff" strokeWidth="1.5" />
+          <line x1="52" y1="30" x2="58" y2="30" stroke="#ffffff" strokeWidth="1.5" />
+          <line x1="52" y1="35" x2="58" y2="35" stroke="#ffffff" strokeWidth="1.5" />
+          <line x1="52" y1="40" x2="58" y2="40" stroke="#ffffff" strokeWidth="1.5" />
+        </svg>
+      );
     case "led":
       return (
         <svg viewBox="0 0 64 64" className="comp-symbol-svg" fill="none">
@@ -427,6 +441,16 @@ const STARTERS: StarterItem[] = [
     parts: "Alpha, DHT11, SSD1306 OLED",
     title: "IoT Weather Monitor",
     desc: "Samples temperature and relative humidity and plots telemetry on a 128×64 OLED.",
+  },
+  {
+    id: "measuring-scale",
+    templateId: "template-measuring-scale",
+    icons: ["sonar", "alpha", "tm1637"],
+    pips: 2,
+    level: "Intermediate",
+    parts: "Alpha, HC-SR04, TM1637 display",
+    title: "Digital Measuring Scale",
+    desc: "Averages 5 HC-SR04 ultrasonic readings into cm on a 4-digit TM1637 display with ---- out-of-range alert.",
   },
   {
     id: "theremin",
