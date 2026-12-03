@@ -134,6 +134,7 @@ export class CinematicLaunchAudioEngine {
    * Unlocks audio context on user gesture if blocked by browser autoplay policy
    */
   public unlockOnUserInteraction() {
+    if (this.isMuted) return;
     const ctx = this.initContext();
     if (ctx && ctx.state === "suspended") {
       ctx.resume().catch(() => {});
@@ -737,6 +738,8 @@ export class CinematicLaunchAudioEngine {
       lastHoveredButton = button;
       lastHoverTime = now;
 
+      if (this.isMuted) return;
+
       // Unlock context if needed
       this.unlockOnUserInteraction();
       this.playWindyHover();
@@ -963,6 +966,8 @@ export class CinematicLaunchAudioEngine {
         return;
       }
       lastTapTime = now;
+
+      if (this.isMuted) return;
 
       this.unlockOnUserInteraction();
       this.playButtonTap();

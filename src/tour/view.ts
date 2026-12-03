@@ -6,7 +6,7 @@ export const COPY = {
   welcomeIntro:
     "ORBIT is where you design circuits, write code for your Astronics Alpha board, and inspect it in 3D, all in your browser.",
   welcomeCovers:
-    "This short tour shows you the main panels in each workspace and what they are for. You can skip it at any time and restart it later from Settings.",
+    "This short tour walks smoothly through the main panels in each workspace (4 seconds per panel). You can skip or step manually at any time.",
   welcomeList: [
     ["Design", "Build and wire circuits"],
     ["Develop", "Write, verify and upload code"],
@@ -18,7 +18,6 @@ export const COPY = {
   prev: "Previous",
   next: "Next",
   finish: "Finish",
-  q: ["What is it?", "What is it used for?", "How to use it?"],
 };
 
 export type TourAction = "skip" | "prev" | "next";
@@ -67,13 +66,12 @@ export class TourView {
       <div class="otour-tip" role="dialog" aria-modal="true" aria-labelledby="otour-title" tabindex="-1">
         <div class="otour-chip"></div>
         <h3 class="otour-title" id="otour-title"></h3>
-        <div class="otour-qa"><div class="otour-q"></div><p class="otour-a" data-k="what"></p></div>
-        <div class="otour-qa"><div class="otour-q"></div><p class="otour-a" data-k="use"></p></div>
-        <div class="otour-qa"><div class="otour-q"></div><p class="otour-a" data-k="how"></p></div>
+        <p class="otour-desc" data-k="desc"></p>
         <div class="otour-meta">
           <span class="otour-count" aria-live="polite"></span>
           <div class="otour-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="otour-bar"></div></div>
         </div>
+        <div class="otour-auto-track" aria-hidden="true"><div class="otour-auto-bar"></div></div>
         <div class="otour-foot">
           <button type="button" class="otour-btn otour-ghost" data-act="skip"></button>
           <div class="otour-nav">
@@ -82,8 +80,6 @@ export class TourView {
           </div>
         </div>
       </div>`;
-    const qs = root.querySelectorAll<HTMLElement>(".otour-q");
-    COPY.q.forEach((q, i) => (qs[i]!.textContent = q));
     root.querySelector<HTMLElement>('[data-act="skip"]')!.textContent = COPY.skip;
     root.querySelector<HTMLElement>('[data-act="prev"]')!.textContent = COPY.prev;
     root.querySelector<HTMLElement>('[data-act="next"]')!.textContent = COPY.next;
@@ -120,7 +116,18 @@ export class TourView {
     if (!this.root) return;
     this.root.classList.add("is-moving");
     clearTimeout(this.movingTimer);
-    this.movingTimer = window.setTimeout(() => this.root?.classList.remove("is-moving"), 450);
+    this.movingTimer = window.setTimeout(() => this.root?.classList.remove("is-moving"), 500);
+  }
+
+  startAutoProgress(durationMs: number) {
+    if (!this.root) return;
+    const autoBar = this.tip.querySelector<HTMLElement>(".otour-auto-bar");
+    if (!autoBar) return;
+    autoBar.style.transition = "none";
+    autoBar.style.width = "0%";
+    void autoBar.offsetWidth;
+    autoBar.style.transition = `width ${durationMs}ms linear`;
+    autoBar.style.width = "100%";
   }
 
   renderStep(step: TourStep, index: number, total: number) {
@@ -129,9 +136,7 @@ export class TourView {
     chip.textContent = step.section;
     chip.hidden = !step.section;
     t.querySelector(".otour-title")!.textContent = step.title;
-    t.querySelector('[data-k="what"]')!.textContent = step.what;
-    t.querySelector('[data-k="use"]')!.textContent = step.use;
-    t.querySelector('[data-k="how"]')!.textContent = step.how;
+    t.querySelector('[data-k="desc"]')!.textContent = step.description;
     t.querySelector(".otour-count")!.textContent = `${index + 1} of ${total}`;
     const pct = Math.round(((index + 1) / total) * 100);
     t.querySelector<HTMLElement>(".otour-bar")!.style.width = `${pct}%`;

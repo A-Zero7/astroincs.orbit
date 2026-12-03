@@ -14,6 +14,8 @@ import type { StepCtx, TourHost, TourState, TourStep, WorkspaceId } from "./type
 export interface GuidedTourOptions {
   steps: TourStep[];
   storageKey?: string;
+  /** Time each panel remains highlighted before auto-advancing (default: 4000 ms). */
+  stepDurationMs?: number;
   onStateChange?: (state: TourState) => void;
   onEnd?: (state: "completed" | "skipped") => void;
 }
@@ -40,12 +42,15 @@ export class GuidedTour {
   private origin: WorkspaceId | null = null;
   private returnFocus: Element | null = null;
   private listening = false;
+  private autoTimer = 0;
+  private readonly stepDurationMs: number;
   /** scope -> (key -> undo action) for panels the tour opened itself. */
   private scopes = new Map<string, Map<string, () => void>>();
 
   constructor(opts: GuidedTourOptions) {
     this.opts = opts;
     this.steps = opts.steps;
+    this.stepDurationMs = opts.stepDurationMs ?? 4000;
     this.storage = createTourStorage(opts.storageKey ?? "orbit.walkthrough.v1");
   }
 
@@ -128,16 +133,20 @@ export class GuidedTour {
     if (i >= this.steps.length) return this.end("completed");
     if (i < 0) { i = 0; dir = 1; }
 
+    clearTimeout(this.autoTimer);
     const token = ++this.token;
     const step = this.steps[i]!;
+    const needsWorkspaceSwitch = !!(step.workspace && this.host.getWorkspace() !== step.workspace);
     this.busy = true;
-    this.view.setLoading(true);
+    if (needsWorkspaceSwitch) {
+      this.view.setLoading(true);
+    }
 
     // Undo anything the previous step opened, unless this step shares its scope.
     if (this.runScopeCleanups(this.scopeOf(step))) await nextFrames(2);
 
     try {
-      if (step.workspace && this.host.getWorkspace() !== step.workspace) {
+      if (needsWorkspaceSwitch && step.workspace) {
         await this.host.setWorkspace(step.workspace);
         await this.waitForWorkspace(step.workspace);
         await nextFrames(2);
@@ -171,6 +180,17 @@ export class GuidedTour {
     this.busy = false;
     this.view.setLoading(false);
     this.view.focusNext();
+    this.view.startAutoProgress(this.stepDurationMs);
+    this.scheduleAutoAdvance(token);
+  }
+
+  private scheduleAutoAdvance(token: number) {
+    clearTimeout(this.autoTimer);
+    if (this.stepDurationMs <= 0) return;
+    this.autoTimer = window.setTimeout(() => {
+      if (!this.active || token !== this.token) return;
+      void this.next();
+    }, this.stepDurationMs);
   }
 
   private async waitForWorkspace(ws: WorkspaceId) {
@@ -277,6 +297,7 @@ export class GuidedTour {
   }
 
   private teardown() {
+    clearTimeout(this.autoTimer);
     this.active = false;
     this.index = -1;
     this.token++;

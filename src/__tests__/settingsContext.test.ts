@@ -57,5 +57,15 @@ describe("SettingsContext - Canvas Color Configuration", () => {
     expect(setProperty).toHaveBeenCalledWith("--canvas-bg", "#000000");
     expect(setProperty).toHaveBeenCalledWith("--accent", "#000000");
     expect(setAttribute).toHaveBeenCalledWith("data-accent", "black");
+    expect(setAttribute).toHaveBeenCalledWith("data-sound-enabled", "true");
+
+    applySettingsToDOM(
+      {
+        ...DEFAULT_SETTINGS,
+        soundEnabled: false,
+      },
+      true
+    );
+    expect(setAttribute).toHaveBeenCalledWith("data-sound-enabled", "false");
   });
 });

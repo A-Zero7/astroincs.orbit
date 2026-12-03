@@ -4,6 +4,10 @@ import type {
   CircuitConnection,
 } from "../../core/types/circuit";
 import { type CircuitSimulationState } from "../../core/simulation/circuitSimulationEngine";
+import {
+  buildCodeAwareAssemblySteps,
+  analyzeCodeWiringIssues,
+} from "../../core/circuit/codeCircuitGuidance";
 import CircuitCanvas from "../circuit/CircuitCanvas";
 import ComponentInspector from "./ComponentInspector";
 import { useTheme } from "../../core/theme/ThemeContext";
@@ -60,6 +64,7 @@ interface DesignWorkspaceProps {
   onSelectWire?: ((wireId: string | null) => void) | undefined;
   onToggleSimulation?: (() => void) | undefined;
   isUploading?: boolean | undefined;
+  isActive?: boolean | undefined;
 }
 
 interface ComponentItem {
@@ -574,7 +579,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
   onAddComponent,
   onRotateComponent,
   onDeleteComponent,
-  code: _code,
+  code = "",
   onCodeChange: _onCodeChange,
   onNavigateToDevelop: _onNavigateToDevelop,
   onOpenSettings: _onOpenSettings,
@@ -584,6 +589,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
   onSelectWire,
   onToggleSimulation,
   isUploading = false,
+  isActive = true,
 }) => {
   // Resizable sidebar dimensions (VS Code style sideways dragging)
   const [sidebarWidth, setSidebarWidth] = useState(240);
@@ -727,124 +733,21 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
     }
   }, [simulationState.shortCircuitDetected, simulationState.burstLeds, simulationState.issues]);
 
-  const issues = simulationState.issues || [];
+  const codeWiringIssues = useMemo(
+    () => (isActive ? analyzeCodeWiringIssues(components, connections, code) : []),
+    [isActive, components, connections, code]
+  );
+  const issues = useMemo(
+    () => [...(simulationState.issues || []), ...codeWiringIssues],
+    [simulationState.issues, codeWiringIssues]
+  );
   const hasShortCircuit = Boolean(simulationState.shortCircuitDetected);
   const totalIssueCount = (hasShortCircuit ? 1 : 0) + issues.length;
 
-  const assemblySteps = useMemo(() => {
-    const steps: { title: string; detail: string }[] = [];
-    const hasAlpha = components.some(
-      (c) => c.type === "astronics-alpha" || c.name.toLowerCase().includes("alpha")
-    );
-    const hasBreadboard = components.some((c) => c.type === "breadboard");
-    const resistors = components.filter((c) => c.type === "resistor");
-    const leds = components.filter((c) => c.type === "led" || c.type === "rgb-led");
-    const pots = components.filter((c) => c.type === "potentiometer");
-    const servos = components.filter((c) => c.type === "servo");
-    const ultrasonics = components.filter((c) => c.type === "ultrasonic");
-    const buzzers = components.filter((c) => c.type === "buzzer");
-    const buttons = components.filter((c) => c.type === "pushbutton");
-    const motors = components.filter((c) => c.type === "dc-motor");
-    const displays = components.filter((c) => c.type === "lcd1602" || c.type === "oled");
-
-    if (hasAlpha) {
-      steps.push({
-        title: "Mount Astronics Alpha MCU",
-        detail: "Position the Astronics Alpha board on the primary workspace with the USB port facing top/left.",
-      });
-    } else {
-      steps.push({
-        title: "Add Microcontroller Board",
-        detail: "Drag Astronics Alpha from the left library onto the canvas to establish power and GPIO control.",
-      });
-    }
-
-    if (hasBreadboard) {
-      steps.push({
-        title: "Position Solderless Breadboard",
-        detail: "Place the half breadboard adjacent to Astronics Alpha. Align the power rails (+ / -) horizontally.",
-      });
-    }
-
-    if (hasBreadboard || components.length > 2) {
-      steps.push({
-        title: "Establish Common Power & Ground",
-        detail: "Route Astronics Alpha 5V pin to breadboard red (+) rail, and GND pin to blue/black (-) rail.",
-      });
-    }
-
-    if (resistors.length > 0) {
-      steps.push({
-        title: "Install Current-Limiting Resistors",
-        detail: `Place ${resistors.length} resistor(s) in series with sensitive nodes (e.g. LEDs) to prevent thermal overload.`,
-      });
-    }
-
-    if (leds.length > 0) {
-      steps.push({
-        title: "Connect LED Indicator(s)",
-        detail: `Wire ${leds.length} LED anode(s) to designated GPIO pins through resistors, with cathode(s) connected to GND.`,
-      });
-    }
-
-    if (pots.length > 0) {
-      steps.push({
-        title: "Wire Analog Potentiometer",
-        detail: "Connect outer pins to 5V and GND rail, and center wiper terminal to Astronics Alpha analog input (A0-A5).",
-      });
-    }
-
-    if (servos.length > 0) {
-      steps.push({
-        title: "Connect SG90 Micro Servo",
-        detail: "Connect red lead to 5V rail, brown/black lead to GND rail, and orange PWM signal wire to digital pin (e.g., D9).",
-      });
-    }
-
-    if (ultrasonics.length > 0) {
-      steps.push({
-        title: "Connect HC-SR04 Ultrasonic Sensor",
-        detail: "Connect VCC to 5V rail, GND to GND rail, Trig pin to digital output (e.g. D4), and Echo pin to digital input (e.g. D5).",
-      });
-    }
-
-    if (buzzers.length > 0) {
-      steps.push({
-        title: "Wire Piezo Buzzer",
-        detail: "Connect positive (+) terminal to digital PWM pin and negative (-) terminal to circuit ground.",
-      });
-    }
-
-    if (buttons.length > 0) {
-      steps.push({
-        title: "Wire Push Button Switch",
-        detail: "Wire one side to 5V rail and the other side to digital input with 10kΩ pull-down resistor to GND.",
-      });
-    }
-
-    if (motors.length > 0) {
-      steps.push({
-        title: "Wire DC Motor & Driver",
-        detail: "Connect motor leads across flyback diode and drive via NPN transistor or motor shield to protect MCU pins.",
-      });
-    }
-
-    if (displays.length > 0) {
-      steps.push({
-        title: "Connect Display Module",
-        detail: "Connect display VCC/GND rails and wire SDA/SCL lines to Astronics Alpha I2C interface pins.",
-      });
-    }
-
-    if (steps.length === 1 && !hasBreadboard) {
-      steps.push({
-        title: "Add Peripheral Components",
-        detail: "Drag sensors, actuators, or a breadboard from the left component panel to build your circuit.",
-      });
-    }
-
-    return steps;
-  }, [components]);
+  const assemblySteps = useMemo(
+    () => (isActive ? buildCodeAwareAssemblySteps(components, connections, code) : []),
+    [isActive, components, connections, code]
+  );
 
   const filteredCategories = useMemo(() => {
     if (!searchQuery.trim()) return CATEGORIES;
@@ -1016,7 +919,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
         {/* The Cutting Mat Container (Dynamic Canvas Color with Apple-Style Precision Curvature & Concentric Rim Lighting) */}
         <div
           data-tour="design-canvas"
-          className={`flex-1 relative rounded-[32px] overflow-hidden flex flex-col min-h-0 border transition-all duration-300 ${isDark
+          className={`flex-1 relative rounded-[32px] overflow-hidden flex flex-col min-h-0 border ${isDark
             ? "border-[var(--canvas-border,#113827)] ring-1 ring-white/10 shadow-[0_0_0_1px_rgba(255,255,255,0.08),inset_0_1.5px_2px_0_rgba(255,255,255,0.18),inset_0_-1.5px_2px_0_rgba(0,0,0,0.5),0_24px_56px_-12px_rgba(0,0,0,0.75),0_8px_24px_-4px_rgba(0,0,0,0.45)]"
             : "border-[var(--canvas-border,#baa692)] ring-1 ring-black/5 shadow-[0_0_0_1px_rgba(45,29,20,0.08),inset_0_1.5px_2.5px_0_rgba(255,255,255,0.85),inset_0_-1px_1px_0_rgba(45,29,20,0.08),0_20px_48px_-10px_rgba(54,35,23,0.22),0_6px_18px_-4px_rgba(54,35,23,0.12)]"
             }`}
@@ -1026,9 +929,9 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
           }}
         >{/* Cutting Mat */}
           {/* Floating Canvas Controls (Top-Right of the Cutting Mat) */}
-          <div data-tour="design-canvas-controls" className={`absolute top-4 right-4 z-30 flex items-center gap-1.5 p-1.5 rounded-[16px] border backdrop-blur-xl transition-all ${isDark
-            ? "bg-[#181818]/85 border-white/10 text-gray-300 shadow-[0_8px_24px_rgba(0,0,0,0.45),0_1px_2px_rgba(255,255,255,0.06)]"
-            : "bg-[#faf5ee]/90 border-[#d8c8b6] text-[#362317] shadow-[0_8px_24px_rgba(54,35,23,0.14),0_1px_2px_rgba(255,255,255,0.8)]"
+          <div data-tour="design-canvas-controls" className={`absolute top-4 right-4 z-30 flex items-center gap-1.5 p-1.5 rounded-[16px] border ${isDark
+            ? "bg-[#181818]/95 border-white/10 text-gray-300 shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+            : "bg-[#faf5ee]/95 border-[#d8c8b6] text-[#362317] shadow-[0_4px_14px_rgba(54,35,23,0.14)]"
             }`}>
             <button
               onClick={() => onZoomChange(Math.min(250, zoom + 15))}
@@ -1107,7 +1010,7 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
             BOTTOM SLIDING DRAWER: ERRORS & GUIDANCE, ASSEMBLY GUIDE
             With Interactive Slide Up/Down Dragging & Pure Symbol Buttons
         ========================================================= */}
-        <div className="w-full flex flex-col pt-1 flex-shrink-0">
+        <div data-tour="design-bottom-panel" className="w-full flex flex-col pt-1 flex-shrink-0">
           {/* Single Draggable Drawer Handle (Slide Up or Down) */}
           <div
             onPointerDown={handleBottomResizeStart}
@@ -1424,27 +1327,130 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
 
                       {/* Steps, one below another */}
                       <div>
-                        {assemblySteps.map((step, sIdx) => (
-                          <div
-                            key={sIdx}
-                            style={{
-                              padding: "10px 0",
-                              borderBottom: sIdx === assemblySteps.length - 1 ? "none" : `1px dashed ${rule}`,
-                            }}
-                          >
-                            <div style={{ display: "flex", alignItems: "baseline", gap: "12px", flexWrap: "wrap" }}>
-                              <span style={{ fontSize: "9.5px", fontWeight: 700, letterSpacing: ".16em", textTransform: "uppercase", color: accent, whiteSpace: "nowrap" }}>
-                                Step {sIdx + 1}
-                              </span>
-                              <span style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>
-                                {step.title}
-                              </span>
+                        {assemblySteps.map((step, sIdx) => {
+                          const targetComp = step.componentId
+                            ? components.find((c) => c.id === step.componentId) ?? null
+                            : null;
+                          return (
+                            <div
+                              key={sIdx}
+                              style={{
+                                padding: "10px 0",
+                                borderBottom: sIdx === assemblySteps.length - 1 ? "none" : `1px dashed ${rule}`,
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>
+                                <span style={{ fontSize: "9.5px", fontWeight: 700, letterSpacing: ".16em", textTransform: "uppercase", color: accent, whiteSpace: "nowrap" }}>
+                                  Step {sIdx + 1}
+                                </span>
+                                {targetComp ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectComponent(targetComp)}
+                                    style={{
+                                      fontSize: "13px",
+                                      fontWeight: 700,
+                                      lineHeight: 1.35,
+                                      background: "transparent",
+                                      border: "none",
+                                      padding: 0,
+                                      color: "inherit",
+                                      cursor: "pointer",
+                                      textDecoration: "underline",
+                                      textDecorationColor: rule,
+                                      textUnderlineOffset: "3px",
+                                    }}
+                                  >
+                                    {step.title}
+                                  </button>
+                                ) : (
+                                  <span style={{ fontSize: "13px", fontWeight: 700, lineHeight: 1.35 }}>
+                                    {step.title}
+                                  </span>
+                                )}
+                                {step.status === "mismatch" && (
+                                  <span style={{
+                                    fontSize: "9px",
+                                    fontWeight: 700,
+                                    letterSpacing: ".08em",
+                                    textTransform: "uppercase",
+                                    padding: "1px 6px",
+                                    borderRadius: "4px",
+                                    border: `1px solid ${isDark ? "rgba(248,113,113,0.45)" : "rgba(185,28,28,0.35)"}`,
+                                    color: isDark ? "#fca5a5" : "#991b1b",
+                                    background: isDark ? "rgba(127,29,29,0.25)" : "rgba(254,226,226,0.7)",
+                                  }}>
+                                    Pin Mismatch
+                                  </span>
+                                )}
+                                {step.status === "matched" && step.pinSuggestions && step.pinSuggestions.length > 0 && (
+                                  <span style={{
+                                    fontSize: "9px",
+                                    fontWeight: 700,
+                                    letterSpacing: ".08em",
+                                    textTransform: "uppercase",
+                                    padding: "1px 6px",
+                                    borderRadius: "4px",
+                                    border: `1px solid ${isDark ? "rgba(74,222,128,0.4)" : "rgba(21,128,61,0.3)"}`,
+                                    color: isDark ? "#86efac" : "#166534",
+                                    background: isDark ? "rgba(20,83,45,0.25)" : "rgba(220,252,231,0.75)",
+                                  }}>
+                                    Wired
+                                  </span>
+                                )}
+                              </div>
+                              <p style={{ margin: "4px 0 0", fontSize: "11.5px", lineHeight: 1.65, color: isDark ? "#cfc5b4" : "#4a3626" }}>
+                                {step.detail}
+                              </p>
+                              {step.pinSuggestions && step.pinSuggestions.length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+                                  {step.pinSuggestions.map((pin) => {
+                                    const targetDisplay =
+                                      pin.suggestedTarget === "A4" && pin.componentPin === "sda"
+                                        ? "SDA (A4)"
+                                        : pin.suggestedTarget === "A5" && pin.componentPin === "scl"
+                                          ? "SCL (A5)"
+                                          : pin.suggestedTarget;
+                                    const borderColor =
+                                      pin.status === "matched"
+                                        ? isDark ? "rgba(74,222,128,0.4)" : "rgba(21,128,61,0.35)"
+                                        : pin.status === "mismatch"
+                                          ? isDark ? "rgba(248,113,113,0.45)" : "rgba(185,28,28,0.4)"
+                                          : rule;
+                                    const textColor =
+                                      pin.status === "matched"
+                                        ? isDark ? "#86efac" : "#166534"
+                                        : pin.status === "mismatch"
+                                          ? isDark ? "#fca5a5" : "#991b1b"
+                                          : isDark ? "#e2d9c8" : "#3a2819";
+                                    return (
+                                      <span
+                                        key={pin.componentPin}
+                                        title={pin.reason}
+                                        style={{
+                                          fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+                                          fontSize: "10px",
+                                          padding: "2px 7px",
+                                          borderRadius: "4px",
+                                          border: `1px solid ${borderColor}`,
+                                          color: textColor,
+                                          background: isDark ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.45)",
+                                        }}
+                                      >
+                                        {pin.componentPinLabel}:{" "}
+                                        {pin.status === "matched"
+                                          ? `${pin.actualTarget} OK`
+                                          : pin.status === "mismatch"
+                                            ? `${pin.actualTarget} -> move to ${targetDisplay}`
+                                            : `wire to ${targetDisplay}`}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
-                            <p style={{ margin: "4px 0 0", fontSize: "11.5px", lineHeight: 1.65, color: isDark ? "#cfc5b4" : "#4a3626" }}>
-                              {step.detail}
-                            </p>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {/* Page footer */}
@@ -1503,4 +1509,4 @@ export const DesignWorkspace: React.FC<DesignWorkspaceProps> = ({
   );
 };
 
-export default DesignWorkspace;
+export default React.memo(DesignWorkspace);

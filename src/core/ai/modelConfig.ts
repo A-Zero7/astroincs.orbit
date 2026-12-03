@@ -11,14 +11,14 @@ export interface GeminiModelConfiguration {
   readonly idleChunkTimeoutMs: number;
 }
 
-const DEFAULT_PRIMARY_MODEL = "gemini-2.5-flash";
-const DEFAULT_FALLBACK_MODELS: readonly string[] = ["gemini-2.5-flash-lite"];
+const DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen";
+const DEFAULT_FALLBACK_MODELS: readonly string[] = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
 const DEPRECATED_MODEL_PREFIXES = [
   "gemini-1.0",
   "gemini-1.5",
   "gemini-2.0",
-  "gemini-3.8-flash",
+  "gemini-2.5",
 ];
 
 function isDeprecatedModelId(modelId: string): boolean {
@@ -54,7 +54,7 @@ function resolveFallbackModels(): readonly string[] {
 export const GEMINI_MODEL_CONFIG: GeminiModelConfiguration = {
   primaryModel: resolvePrimaryModel(),
   fallbackModels: resolveFallbackModels(),
-  maxOutputTokens: 4096,
+  maxOutputTokens: 16_384,
   firstTokenTimeoutMs: 20_000,
   idleChunkTimeoutMs: 15_000,
 };

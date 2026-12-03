@@ -884,6 +884,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                       palette={p}
                       padding="12px 0"
                     />
+
+                    <SwitchRow
+                      label="System sounds & voice"
+                      description="Enable tactile UI audio, hardware cues, and voice dictation across ORBIT."
+                      checked={draft.soundEnabled}
+                      onChange={(checked) =>
+                        updateDraft((prev) => ({ ...prev, soundEnabled: checked }))
+                      }
+                      accent={draft.accent}
+                      palette={p}
+                      padding="12px 0"
+                    />
                   </div>
                 )}
 

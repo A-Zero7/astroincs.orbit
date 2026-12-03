@@ -3,7 +3,7 @@ import { GuidedTour } from "./GuidedTour";
 import { TOUR_STEPS } from "./steps";
 
 /** Single shared instance. App.tsx registers the host and calls onStudioEntered(). */
-export const orbitTour = new GuidedTour({ steps: TOUR_STEPS });
+export const orbitTour = new GuidedTour({ steps: TOUR_STEPS, stepDurationMs: 4000 });
 
 /**
  * Manual replay. Follows ORBIT's existing "astronia:*" window-event convention:

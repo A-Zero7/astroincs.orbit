@@ -920,7 +920,7 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           .orbit-landing-root .live-dot { animation: ol-status-blink 1.6s ease-in-out infinite; }
         }
 
-        /* Fixed Top Glassmorphism Header */
+        /* Fixed Top Header (crisp surface without GPU-heavy backdrop blur) */
         .orbit-landing-root .site-header {
           position: fixed;
           top: 0;
@@ -929,11 +929,9 @@ const AstroniaHomePage: React.FC<AstroniaHomePageProps> = ({
           width: 100%;
           z-index: 90;
           height: 60px;
-          background: rgba(5, 7, 11, 0.58);
-          backdrop-filter: blur(20px) saturate(160%);
-          -webkit-backdrop-filter: blur(20px) saturate(160%);
+          background: rgba(5, 7, 11, 0.92);
           border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-          box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
         }
         .orbit-landing-root .header-inner {
           height: 100%;

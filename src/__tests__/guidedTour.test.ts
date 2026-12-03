@@ -35,40 +35,45 @@ describe("Guided Tour Engine and Steps", () => {
       expect(TOUR_STEPS.length).toBe(DESIGN_STEPS.length + DEVELOP_STEPS.length + EXPLORE_STEPS.length);
     });
 
-    it("every step should conform to the 3-part educational structure without emojis", () => {
+    it("every step should have a concise 1-2 line description without emojis", () => {
       for (const step of TOUR_STEPS) {
         expect(step.id).toBeDefined();
         expect(step.id.length).toBeGreaterThan(0);
         expect(step.section).toBeDefined();
         expect(step.title).toBeDefined();
-        expect(step.what).toBeDefined();
-        expect(step.what.length).toBeGreaterThan(5);
-        expect(step.use).toBeDefined();
-        expect(step.use.length).toBeGreaterThan(5);
-        expect(step.how).toBeDefined();
-        expect(step.how.length).toBeGreaterThan(5);
+        expect(step.description).toBeDefined();
+        expect(step.description.length).toBeGreaterThan(10);
+        expect(step.description.length).toBeLessThanOrEqual(140);
 
         // Verify zero emojis across step texts
         const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
         expect(emojiRegex.test(step.title)).toBe(false);
-        expect(emojiRegex.test(step.what)).toBe(false);
-        expect(emojiRegex.test(step.use)).toBe(false);
-        expect(emojiRegex.test(step.how)).toBe(false);
+        expect(emojiRegex.test(step.description)).toBe(false);
       }
     });
 
-    it("Explore workspace steps should include all planned elements", () => {
-      const exploreIds = EXPLORE_STEPS.map((s) => s.id);
-      expect(exploreIds).toContain("explore-canvas");
-      expect(exploreIds).toContain("explore-objects");
-      expect(exploreIds).toContain("explore-search");
-      expect(exploreIds).toContain("explore-views");
-      expect(exploreIds).toContain("explore-zoom");
-      expect(exploreIds).toContain("explore-nav-modes");
-      expect(exploreIds).toContain("explore-turntable");
-      expect(exploreIds).toContain("explore-toggles");
-      expect(exploreIds).toContain("explore-sync");
-      expect(exploreIds).toContain("explore-toolbar");
+    it("covers strictly the requested panels in Design, Develop, and Explore workspaces", () => {
+      expect(DESIGN_STEPS.map((s) => s.id)).toEqual([
+        "design-canvas",
+        "design-components",
+        "design-properties",
+        "design-bottom-panel",
+      ]);
+
+      expect(DEVELOP_STEPS.map((s) => s.id)).toEqual([
+        "develop-editor",
+        "develop-sketches",
+        "develop-templates",
+        "develop-ai",
+        "develop-console",
+      ]);
+
+      expect(EXPLORE_STEPS.map((s) => s.id)).toEqual([
+        "explore-canvas",
+        "explore-objects",
+        "explore-top-controls",
+        "explore-bottom-controls",
+      ]);
     });
 
     it("all step targets should be valid non-empty selector strings or arrays", () => {

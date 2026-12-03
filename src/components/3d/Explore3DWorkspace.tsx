@@ -1,6 +1,17 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import {
+  applyGlobalEnvironmentLighting,
+  COMPONENT_LIGHTING_PROFILES,
+  GLOBAL_LIGHTING_PRESETS,
+  sampleLuxFieldAtPosition,
+  stepComponentLightingEntry,
+  type ComponentLightRuntimeEntry,
+  type EnvironmentLightingMode,
+  type GlobalEnvironmentRig,
+} from "../../core/3d/sceneLightingEngine";
 import type { CircuitComponent, CircuitConnection } from "../../core/types/circuit";
 import type { CircuitSimulationState } from "../../core/simulation/circuitSimulationEngine";
 import { getResistorBands } from "../circuit/ComponentVisuals";
@@ -38,6 +49,7 @@ export interface Explore3DWorkspaceProps {
   buttonStates?: Record<string, boolean>;
   onButtonToggle?: (componentId: string, isPressed: boolean) => void;
   isUploading?: boolean | undefined;
+  isActive?: boolean | undefined;
 }
 
 /* =========================================================================
@@ -68,6 +80,7 @@ export function loadAstronicsAlphaModel(): Promise<THREE.Group> {
             const mesh = child as THREE.Mesh;
             mesh.castShadow = true;
             mesh.receiveShadow = true;
+            mesh.userData.sharedAsset = true;
 
             // Enhance PBR material for realistic electronics rendering
             if (mesh.material) {
@@ -75,6 +88,7 @@ export function loadAstronicsAlphaModel(): Promise<THREE.Group> {
               mat.side = THREE.DoubleSide;
               mat.roughness = Math.max(mat.roughness ?? 0.38, 0.3);
               mat.metalness = Math.min(mat.metalness ?? 0.25, 0.5);
+              mat.userData.sharedAsset = true;
               mat.needsUpdate = true;
             }
           }
@@ -360,15 +374,15 @@ export function createAlphaBoardMesh(options?: {
   // 3. SMD 0805 Status LEDs matching real board layout
   const smdLedGeo = new THREE.BoxGeometry(0.24, 0.12, 0.36);
 
-  // LED 1: Amber / Pin 13 Status LED
-  const led1Mat = new THREE.MeshPhysicalMaterial({
+  // LED 1: Amber / Pin 13 Status LED (single-pass material avoids costly WebGL transmission re-renders)
+  const led1Mat = new THREE.MeshStandardMaterial({
     color: isPin13Active ? 0xf59e0b : 0x78350f,
     emissive: isPin13Active ? 0xf59e0b : 0x000000,
     emissiveIntensity: isPin13Active ? 3.5 : 0.05,
-    roughness: 0.15,
+    roughness: 0.18,
     metalness: 0.1,
-    transmission: 0.7,
     transparent: true,
+    opacity: 0.92,
   });
   const led1Mesh = new THREE.Mesh(smdLedGeo, led1Mat);
   led1Mesh.name = "alpha-d13-led";
@@ -387,14 +401,14 @@ export function createAlphaBoardMesh(options?: {
   boardGroup.add(led1Sprite);
 
   // LED 2: Green / Power Status LED
-  const led2Mat = new THREE.MeshPhysicalMaterial({
+  const led2Mat = new THREE.MeshStandardMaterial({
     color: 0x22c55e,
     emissive: 0x22c55e,
     emissiveIntensity: 3.2,
-    roughness: 0.15,
+    roughness: 0.18,
     metalness: 0.1,
-    transmission: 0.7,
     transparent: true,
+    opacity: 0.92,
   });
   const led2Mesh = new THREE.Mesh(smdLedGeo, led2Mat);
   led2Mesh.name = "alpha-pwr-led";
@@ -414,14 +428,14 @@ export function createAlphaBoardMesh(options?: {
 
   // LED 3: Sky Blue / Activity / RX / TX Status LED
   const isActActive = Boolean(options?.isSimulating || options?.isUploading);
-  const led3Mat = new THREE.MeshPhysicalMaterial({
+  const led3Mat = new THREE.MeshStandardMaterial({
     color: isActActive ? 0x38bdf8 : 0x075985,
     emissive: isActActive ? 0x38bdf8 : 0x000000,
     emissiveIntensity: isActActive ? 3.0 : 0.05,
-    roughness: 0.15,
+    roughness: 0.18,
     metalness: 0.1,
-    transmission: 0.7,
     transparent: true,
+    opacity: 0.92,
   });
   const led3Mesh = new THREE.Mesh(smdLedGeo, led3Mat);
   led3Mesh.name = "alpha-rx-led";
@@ -483,18 +497,20 @@ function disposeHierarchy(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     if ((child as THREE.Mesh).isMesh || (child as THREE.Line).isLine || (child as THREE.Sprite).isSprite) {
       const mesh = child as THREE.Mesh;
+      if (mesh.userData?.sharedAsset) return;
       if (mesh.geometry) {
         mesh.geometry.dispose();
       }
       if (mesh.material) {
         if (Array.isArray(mesh.material)) {
           mesh.material.forEach((mat) => {
+            if (mat.userData?.sharedAsset) return;
             if ((mat as any).map && (mat as any).map !== cachedBoardLogoTexture) {
               (mat as any).map.dispose();
             }
             mat.dispose();
           });
-        } else {
+        } else if (!mesh.material.userData?.sharedAsset) {
           if ((mesh.material as any).map && (mesh.material as any).map !== cachedBoardLogoTexture) {
             (mesh.material as any).map.dispose();
           }
@@ -584,11 +600,12 @@ function createLed3DMesh(color = "red", isGlowing = false): THREE.Group {
     color: hex,
     emissive: hex,
     emissiveIntensity: isGlowing ? 3.5 : 0.08,
-    roughness: 0.06,
+    roughness: 0.08,
     metalness: 0.05,
-    transmission: 0.85,
-    thickness: 1.1,
-    ior: 1.54,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    transparent: true,
+    opacity: 0.88,
   });
 
   // Epoxy Dome (Hemisphere with smooth bevel)
@@ -708,11 +725,12 @@ function createRgbLed3DMesh(channels: { red?: boolean; green?: boolean; blue?: b
     color: hex,
     emissive: isGlowing ? hex : 0x000000,
     emissiveIntensity: isGlowing ? 3.6 : 0.05,
-    roughness: 0.12,
+    roughness: 0.14,
     metalness: 0.02,
-    transmission: 0.75,
-    thickness: 1.2,
-    ior: 1.5,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    transparent: true,
+    opacity: 0.9,
   });
 
   // Diffused milky 5mm dome
@@ -907,11 +925,12 @@ function createServo3DMesh(angle = 90) {
 
   // Translucent classic SG90 blue casing
   const bodyGeo = new THREE.BoxGeometry(3.6, 3.8, 1.8);
-  const bodyMat = new THREE.MeshPhysicalMaterial({
+  const bodyMat = new THREE.MeshStandardMaterial({
     color: 0x0284c7,
     roughness: 0.28,
-    transmission: 0.45,
-    thickness: 0.7,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.9,
   });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.y = 1.9;
@@ -1576,7 +1595,12 @@ function createPhotoresistor3DMesh(): THREE.Group {
 
   // Clear epoxy coating dome
   const coatGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.08, 24);
-  const coatMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 0.9, roughness: 0.1 });
+  const coatMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.1,
+    transparent: true,
+    opacity: 0.32,
+  });
   const coat = new THREE.Mesh(coatGeo, coatMat);
   coat.position.y = 1.75;
   group.add(coat);
@@ -2334,7 +2358,7 @@ function create3DJumperWire(
    EXPLORE 3D WORKSPACE MAIN COMPONENT
 ========================================================================= */
 
-export function Explore3DWorkspace({
+function Explore3DWorkspace({
   isDark: isDarkProp,
   projectName: _projectName = "Astronics Alpha Digital Twin",
   onProjectNameChange: _onProjectNameChange,
@@ -2354,10 +2378,26 @@ export function Explore3DWorkspace({
   onToggleAutoRotate: onToggleAutoRotateProp,
   buttonStates = {},
   onButtonToggle,
+  isActive = true,
 }: Explore3DWorkspaceProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const themeCtx = useThemeSafe();
   const isDark = isDarkProp !== undefined ? isDarkProp : themeCtx.isDark;
+  const needsRenderRef = useRef(true);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const isAutoRotateRef = useRef(false);
+  const isSimulatingRef = useRef(isSimulating);
+  isSimulatingRef.current = isSimulating;
+  const simulationStateRef = useRef(simulationState);
+  simulationStateRef.current = simulationState;
+  const rebakeTimerRef = useRef<number | null>(null);
+  const builtSceneSigRef = useRef<{
+    components: CircuitComponent[];
+    connections: CircuitConnection[];
+    coordinateTransform: unknown;
+    isAlphaModelReady: boolean;
+  } | null>(null);
 
   // Inspector & Selection State
   const [selectedObjectId, setSelectedObjectId] = useState<string>("alpha");
@@ -2366,12 +2406,19 @@ export function Explore3DWorkspace({
   const [showGrid, setShowGrid] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [showPins] = useState(true);
+  const [isRoomDimmed, setIsRoomDimmed] = useState(false);
+  const lightingMode: EnvironmentLightingMode = isRoomDimmed ? "dim" : "studio";
+  const lightingModeRef = useRef<EnvironmentLightingMode>(lightingMode);
+  lightingModeRef.current = lightingMode;
+  const [ldrSampledLux, setLdrSampledLux] = useState<Record<string, number>>({});
+  const ldrSampledLuxRef = useRef<Record<string, number>>({});
   const showLabelsRef = useRef(showLabels);
   showLabelsRef.current = showLabels;
   const showPinsRef = useRef(showPins);
   showPinsRef.current = showPins;
   const [internalAutoRotate, setInternalAutoRotate] = useState(false);
   const isAutoRotate = isAutoRotateProp !== undefined ? isAutoRotateProp : internalAutoRotate;
+  isAutoRotateRef.current = isAutoRotate;
   const toggleAutoRotate = useCallback(() => {
     if (onToggleAutoRotateProp) {
       onToggleAutoRotateProp();
@@ -2430,19 +2477,80 @@ export function Explore3DWorkspace({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const envRigRef = useRef<GlobalEnvironmentRig | null>(null);
   const gridHelperRef = useRef<THREE.GridHelper | null>(null);
+  const groundPlaneRef = useRef<THREE.Mesh | null>(null);
   const dynamicGroupRef = useRef<THREE.Group | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const pointerDownTimeRef = useRef<number>(0);
 
+  // Workbench Matte Surface + Architectural Grid builder & updater
+  const createOrUpdateGroundSurface = useCallback(
+    (
+      scene: THREE.Scene,
+      oldGround: THREE.Mesh | null,
+      themeDark: boolean,
+      envMode: EnvironmentLightingMode = "studio"
+    ): THREE.Mesh => {
+      const preset = GLOBAL_LIGHTING_PRESETS[envMode];
+      const surfaceColor =
+        envMode === "dim"
+          ? preset.groundHex
+          : themeDark
+            ? 0x252b34
+            : 0x29303b;
+      if (oldGround) {
+        const mat = oldGround.material as THREE.MeshStandardMaterial;
+        mat.color.setHex(surfaceColor);
+        return oldGround;
+      }
+
+      const geo = new THREE.PlaneGeometry(240, 240);
+      const mat = new THREE.MeshStandardMaterial({
+        color: surfaceColor,
+        roughness: 0.88,
+        metalness: 0.06,
+      });
+      const ground = new THREE.Mesh(geo, mat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.06;
+      ground.receiveShadow = true;
+      ground.name = "workbench-surface";
+      scene.add(ground);
+      return ground;
+    },
+    []
+  );
+
   // Ground Grid Helper builder & updater (Stable, anti-aliased, non-glitching)
   const createOrUpdateGrid = useCallback(
-    (scene: THREE.Scene, oldGrid: THREE.GridHelper | null, themeDark: boolean, visible: boolean): THREE.GridHelper => {
-      const centerColor = themeDark ? 0x3b424c : 0x4a5568;
-      const gridColor = themeDark ? 0x232a33 : 0x2a313c;
+    (
+      scene: THREE.Scene,
+      oldGrid: THREE.GridHelper | null,
+      themeDark: boolean,
+      visible: boolean,
+      envMode: EnvironmentLightingMode = "studio"
+    ): THREE.GridHelper => {
+      const preset = GLOBAL_LIGHTING_PRESETS[envMode];
+      const centerColor =
+        envMode === "dim"
+          ? preset.gridCenterHex
+          : themeDark
+            ? 0x3b4452
+            : 0x455061;
+      const gridColor =
+        envMode === "dim"
+          ? preset.gridLineHex
+          : themeDark
+            ? 0x303743
+            : 0x38414f;
 
       if (oldGrid) {
-        if (oldGrid.userData && oldGrid.userData.isDark === themeDark) {
+        if (
+          oldGrid.userData &&
+          oldGrid.userData.isDark === themeDark &&
+          oldGrid.userData.envMode === envMode
+        ) {
           oldGrid.visible = visible;
           return oldGrid;
         }
@@ -2455,17 +2563,17 @@ export function Explore3DWorkspace({
         }
       }
 
-      const newGrid = new THREE.GridHelper(80, 50, centerColor, gridColor);
-      newGrid.position.y = -0.05;
+      const newGrid = new THREE.GridHelper(160, 80, centerColor, gridColor);
+      newGrid.position.y = -0.052;
       newGrid.visible = visible;
-      newGrid.userData = { isDark: themeDark };
+      newGrid.userData = { isDark: themeDark, envMode };
 
       const mat = newGrid.material as THREE.LineBasicMaterial;
       mat.color.set(0xffffff); // Keep diffuse 1.0 so vertex colors are not crushed
       mat.depthWrite = false; // Prevent z-buffer flickering and shadow conflicts
       mat.toneMapped = false; // Prevent ACESFilmicToneMapping black toe from crushing lines
       mat.transparent = true;
-      mat.opacity = themeDark ? 0.55 : 0.6;
+      mat.opacity = envMode === "dim" ? 0.36 : themeDark ? 0.56 : 0.62;
 
       scene.add(newGrid);
       return newGrid;
@@ -2473,18 +2581,32 @@ export function Explore3DWorkspace({
     []
   );
 
-  // Three.js background and grid initialization with dark palette matching Develop & Design workspaces
+  // Three.js background, fog, reflections, studio/dim lights, ground surface, and grid synchronization
   useEffect(() => {
     if (sceneRef.current) {
-      sceneRef.current.background = new THREE.Color(isDark ? "#07090d" : "#151a23");
+      if (envRigRef.current) {
+        applyGlobalEnvironmentLighting(envRigRef.current, lightingMode, isDark);
+      } else {
+        const bgColor = lightingMode === "dim" ? "#080b10" : isDark ? "#191e26" : "#202630";
+        sceneRef.current.background = new THREE.Color(bgColor);
+        sceneRef.current.fog = new THREE.FogExp2(bgColor, lightingMode === "dim" ? 0.0085 : 0.0072);
+      }
+      groundPlaneRef.current = createOrUpdateGroundSurface(
+        sceneRef.current,
+        groundPlaneRef.current,
+        isDark,
+        lightingMode
+      );
       gridHelperRef.current = createOrUpdateGrid(
         sceneRef.current,
         gridHelperRef.current,
         isDark,
-        showGrid
+        showGrid,
+        lightingMode
       );
+      needsRenderRef.current = true;
     }
-  }, [isDark, showGrid, createOrUpdateGrid]);
+  }, [isDark, showGrid, lightingMode, createOrUpdateGrid, createOrUpdateGroundSurface]);
 
   // Animated elements references
   interface AnimatedMotorItem {
@@ -2504,15 +2626,10 @@ export function Explore3DWorkspace({
     compId: string;
   }
 
-  interface AnimatedLedItem {
-    light: THREE.PointLight;
-    glowSprite?: THREE.Sprite;
-    ledMat?: THREE.MeshPhysicalMaterial;
-    isActive: boolean;
-    baseSpriteScale: number;
-    colorHex: number;
-    compId?: string;
-    boardId?: string;
+  interface LdrFieldReceiverItem {
+    compId: string;
+    worldPosition: { x: number; y: number; z: number };
+    trackMat?: THREE.MeshStandardMaterial | undefined;
   }
 
   interface AnimatedUltrasonicItem {
@@ -2535,15 +2652,19 @@ export function Explore3DWorkspace({
 
   const animatedMotorsRef = useRef<AnimatedMotorItem[]>([]);
   const animatedServosRef = useRef<AnimatedServoItem[]>([]);
-  const dynamicLedsRef = useRef<AnimatedLedItem[]>([]);
+  const dynamicLedsRef = useRef<ComponentLightRuntimeEntry[]>([]);
+  const ldrReceiversRef = useRef<LdrFieldReceiverItem[]>([]);
+  const lastLuxReportTimeRef = useRef<number>(0);
   const animatedUltrasonicsRef = useRef<AnimatedUltrasonicItem[]>([]);
   const animatedBuzzersRef = useRef<AnimatedBuzzerItem[]>([]);
 
-  // Orbit / Interaction State
+  // Orbit / Interaction State (current + damped target for 60–120+ FPS camera smoothness)
   const isInteractingRef = useRef(false);
   const prevPointerRef = useRef({ x: 0, y: 0 });
   const sphericalRef = useRef({ radius: 46, theta: Math.PI / 4, phi: Math.PI / 3.2 });
+  const targetSphericalRef = useRef({ radius: 46, theta: Math.PI / 4, phi: Math.PI / 3.2 });
   const targetRef = useRef(new THREE.Vector3(0, 2, 0));
+  const targetLookAtRef = useRef(new THREE.Vector3(0, 2, 0));
 
   // 3D XYZ Axis Orientation Gizmo Refs & Projection Math
   const gizmoSvgRef = useRef<SVGSVGElement | null>(null);
@@ -2557,6 +2678,7 @@ export function Explore3DWorkspace({
   const gizmoTextYRef = useRef<SVGTextElement | null>(null);
   const gizmoTextZRef = useRef<SVGTextElement | null>(null);
   const gizmoCenterDotRef = useRef<SVGCircleElement | null>(null);
+  const prevGizmoOrderRef = useRef<string>("");
 
   const gizmoVecX = useMemo(() => new THREE.Vector3(), []);
   const gizmoVecY = useMemo(() => new THREE.Vector3(), []);
@@ -2608,16 +2730,20 @@ export function Explore3DWorkspace({
     const dot = gizmoCenterDotRef.current;
     if (svg && dot) {
       const axes = [
-        { group: gizmoGXRef.current, z: gizmoVecX.z },
-        { group: gizmoGYRef.current, z: gizmoVecY.z },
-        { group: gizmoGZRef.current, z: gizmoVecZ.z },
+        { key: "x", group: gizmoGXRef.current, z: gizmoVecX.z },
+        { key: "y", group: gizmoGYRef.current, z: gizmoVecY.z },
+        { key: "z", group: gizmoGZRef.current, z: gizmoVecZ.z },
       ];
       axes.sort((a, b) => a.z - b.z);
-      axes.forEach((axis) => {
-        if (axis.group) {
-          svg.insertBefore(axis.group, dot);
-        }
-      });
+      const orderKey = `${axes[0]!.key}${axes[1]!.key}${axes[2]!.key}`;
+      if (orderKey !== prevGizmoOrderRef.current) {
+        prevGizmoOrderRef.current = orderKey;
+        axes.forEach((axis) => {
+          if (axis.group) {
+            svg.insertBefore(axis.group, dot);
+          }
+        });
+      }
     }
   }, [gizmoVecX, gizmoVecY, gizmoVecZ]);
 
@@ -2635,6 +2761,7 @@ export function Explore3DWorkspace({
       targetRef.current.z + z
     );
     cameraRef.current.lookAt(targetRef.current);
+    needsRenderRef.current = true;
     updateGizmoOrientation();
   }, [updateGizmoOrientation]);
 
@@ -2660,17 +2787,22 @@ export function Explore3DWorkspace({
     };
   }, [components]);
 
-  // Initialize Three.js Scene once
+  // Initialize Three.js Scene once (Global Environment + Reflections + Post-Processing Bloom)
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const width = container.clientWidth;
-    const height = container.clientHeight;
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+    const initialMode = lightingModeRef.current;
+    const initialPreset = GLOBAL_LIGHTING_PRESETS[initialMode];
 
-    // Scene
+    // Scene (Engine-level World Environment & Workbench Horizon)
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(isDark ? "#07090d" : "#151a23");
+    const initialBg =
+      initialMode === "dim" ? initialPreset.bgHex : isDark ? "#191e26" : "#202630";
+    scene.background = new THREE.Color(initialBg);
+    scene.fog = new THREE.FogExp2(initialBg, initialPreset.fogDensity);
     sceneRef.current = scene;
 
     // Camera
@@ -2678,20 +2810,31 @@ export function Explore3DWorkspace({
     cameraRef.current = camera;
     updateCameraPosition();
 
-    // WebGL Renderer (Optimized for smooth, lag-free 60FPS rendering)
+    // WebGL Renderer (Physical HDR + PCFShadowMap, manual shadow updates for locked 120FPS)
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: "high-performance",
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.06;
     rendererRef.current = renderer;
     container.appendChild(renderer.domElement);
+
+    // Engine-managed World Environment Reflections (RoomEnvironment via PMREM)
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    pmremGenerator.compileEquirectangularShader();
+    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    if ("environmentIntensity" in scene) {
+      scene.environmentIntensity = initialPreset.environmentIntensity;
+    }
 
     // Dynamic Group for 2D Digital Twin Components
     const dynamicGroup = new THREE.Group();
@@ -2699,35 +2842,81 @@ export function Explore3DWorkspace({
     scene.add(dynamicGroup);
     dynamicGroupRef.current = dynamicGroup;
 
-    // Lighting (Warm Key + Ambient + Cool Cyber Rim)
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    // Global Directional + Hemisphere Workbench Lighting Rig
+    const hemiLight = new THREE.HemisphereLight(
+      0xdce6f5,
+      0x1c222b,
+      initialPreset.hemiIntensity
+    );
+    scene.add(hemiLight);
+
+    const ambientLight = new THREE.AmbientLight(
+      0xffffff,
+      initialPreset.ambientIntensity
+    );
     scene.add(ambientLight);
 
-    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.35);
-    dirLight1.position.set(25, 45, 25);
+    const dirLight1 = new THREE.DirectionalLight(
+      0xfffaf0,
+      initialPreset.keyIntensity
+    );
+    dirLight1.position.set(-18, 36, 22);
     dirLight1.castShadow = true;
-    dirLight1.shadow.mapSize.width = 512;
-    dirLight1.shadow.mapSize.height = 512;
-    dirLight1.shadow.bias = -0.0005;
+    dirLight1.shadow.mapSize.set(1024, 1024);
+    dirLight1.shadow.camera.left = -36;
+    dirLight1.shadow.camera.right = 36;
+    dirLight1.shadow.camera.top = 36;
+    dirLight1.shadow.camera.bottom = -36;
+    dirLight1.shadow.camera.near = 2;
+    dirLight1.shadow.camera.far = 110;
+    dirLight1.shadow.bias = -0.00035;
+    dirLight1.shadow.normalBias = 0.02;
     scene.add(dirLight1);
 
-    const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.6);
-    dirLight2.position.set(-25, 25, -25);
+    const dirLight2 = new THREE.DirectionalLight(
+      0xcbd8eb,
+      initialPreset.fillIntensity
+    );
+    dirLight2.position.set(24, 20, -16);
     scene.add(dirLight2);
 
-    // Ground Grid Helper
+    const dirLight3 = new THREE.DirectionalLight(
+      0xe2e8f0,
+      initialPreset.rimIntensity
+    );
+    dirLight3.position.set(0, 14, -30);
+    scene.add(dirLight3);
+
+    envRigRef.current = {
+      scene,
+      hemiLight,
+      ambientLight,
+      keyLight: dirLight1,
+      fillLight: dirLight2,
+      rimLight: dirLight3,
+    };
+    applyGlobalEnvironmentLighting(envRigRef.current, initialMode, isDark);
+
+    // Matte Workbench Ground Surface + Architectural Grid
+    groundPlaneRef.current = createOrUpdateGroundSurface(
+      scene,
+      null,
+      isDark,
+      initialMode
+    );
     gridHelperRef.current = createOrUpdateGrid(
       scene,
       null,
       isDark,
-      showGrid
+      showGrid,
+      initialMode
     );
 
     // Resize Handler
     const handleResize = () => {
       if (!container) return;
-      const newW = container.clientWidth;
-      const newH = container.clientHeight;
+      const newW = Math.max(1, container.clientWidth);
+      const newH = Math.max(1, container.clientHeight);
       camera.aspect = newW / newH;
       camera.updateProjectionMatrix();
       renderer.setSize(newW, newH);
@@ -2742,17 +2931,44 @@ export function Explore3DWorkspace({
     return () => {
       window.removeEventListener("resize", handleResize);
       resizeObserver.disconnect();
+      envRigRef.current = null;
+      scene.environment = null;
+      envTarget.dispose();
+      pmremGenerator.dispose();
+      if (groundPlaneRef.current) {
+        scene.remove(groundPlaneRef.current);
+        groundPlaneRef.current.geometry.dispose();
+        (groundPlaneRef.current.material as THREE.Material).dispose();
+        groundPlaneRef.current = null;
+      }
       renderer.dispose();
       if (renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);
       }
     };
-  }, [updateCameraPosition]);
+  }, [updateCameraPosition, createOrUpdateGrid, createOrUpdateGroundSurface]);
 
-  // Rebuild 3D Digital Twin scene whenever components or connections change
+  // Rebuild 3D Digital Twin scene only when active and circuit/model inputs change
   useEffect(() => {
+    if (!isActive) return;
     const dynamicGroup = dynamicGroupRef.current;
     if (!dynamicGroup) return;
+
+    const prevSig = builtSceneSigRef.current;
+    if (
+      prevSig &&
+      prevSig.components === components &&
+      prevSig.connections === connections &&
+      prevSig.coordinateTransform === coordinateTransform &&
+      prevSig.isAlphaModelReady === isAlphaModelReady
+    ) {
+      return;
+    }
+
+    if (rebakeTimerRef.current !== null) {
+      window.clearTimeout(rebakeTimerRef.current);
+      rebakeTimerRef.current = null;
+    }
 
     // Clear old 3D digital twin meshes with deep disposal to prevent VRAM memory leak
     while (dynamicGroup.children.length > 0) {
@@ -2765,15 +2981,21 @@ export function Explore3DWorkspace({
     animatedMotorsRef.current = [];
     animatedServosRef.current = [];
     dynamicLedsRef.current = [];
+    ldrReceiversRef.current = [];
     animatedUltrasonicsRef.current = [];
     animatedBuzzersRef.current = [];
 
     const isPin13High = Boolean(mcuPinStates["13"] ?? mcuPinStates["D13"]);
 
-    // Helper to register onboard board LEDs for glow and illumination
-    const registerBoardLeds = (boardMesh: THREE.Group, boardId?: string) => {
+    // Helper to register onboard board LEDs with 3-layer ComponentLight + Emissive + LuxField
+    const registerBoardLeds = (
+      boardMesh: THREE.Group,
+      boardOrigin: { x: number; y: number; z: number },
+      boardId?: string
+    ) => {
       const boardPins = (boardId && boardPinStates[boardId]) || mcuPinStates;
       const boardPin13High = Boolean(boardPins["13"] ?? boardPins["D13"]);
+      const boardProfile = COMPONENT_LIGHTING_PROFILES["board-status"];
 
       // LED 1: User / Pin 13 Status LED (Amber)
       const led1Light = (boardMesh.getObjectByName("alpha-led1-light") || boardMesh.getObjectByName("alpha-d13-light")) as THREE.PointLight;
@@ -2781,13 +3003,26 @@ export function Explore3DWorkspace({
       const led1Mesh = (boardMesh.getObjectByName("alpha-led1-led") || boardMesh.getObjectByName("alpha-d13-led")) as THREE.Mesh;
       if (led1Light) {
         dynamicLedsRef.current.push({
-          light: led1Light,
+          id: `${boardId ?? "alpha"}-d13`,
+          sceneLamp: led1Light,
           glowSprite: led1Sprite,
-          ledMat: led1Mesh?.material as THREE.MeshPhysicalMaterial,
+          bulbMeshMat: led1Mesh?.material as THREE.MeshPhysicalMaterial,
+          profile: boardProfile,
           isActive: boardPin13High,
+          currentAmps: boardPin13High ? boardProfile.ratedAmps : 0,
+          targetBrightness: boardPin13High ? 1 : 0,
+          displayAverageBrightness: boardPin13High ? 1 : 0,
           baseSpriteScale: 1.6,
           colorHex: 0xf59e0b,
           ...(boardId ? { boardId } : {}),
+          luxField: {
+            id: `${boardId ?? "alpha"}-d13-lux`,
+            fieldName: "Lux",
+            worldPosition: { x: boardOrigin.x + 2.05, y: boardOrigin.y + 0.95, z: boardOrigin.z - 4.27 },
+            intensity: boardPin13High ? boardProfile.luxPerAmpAt100mm * boardProfile.ratedAmps : 0,
+            colorHex: 0xf59e0b,
+            enabled: boardPin13High,
+          },
         });
       }
 
@@ -2797,27 +3032,54 @@ export function Explore3DWorkspace({
       const led2Mesh = (boardMesh.getObjectByName("alpha-led2-led") || boardMesh.getObjectByName("alpha-pwr-led")) as THREE.Mesh;
       if (led2Light) {
         dynamicLedsRef.current.push({
-          light: led2Light,
+          id: `${boardId ?? "alpha"}-pwr`,
+          sceneLamp: led2Light,
           glowSprite: led2Sprite,
-          ledMat: led2Mesh?.material as THREE.MeshPhysicalMaterial,
+          bulbMeshMat: led2Mesh?.material as THREE.MeshPhysicalMaterial,
+          profile: boardProfile,
           isActive: true,
+          currentAmps: boardProfile.ratedAmps * 0.85,
+          targetBrightness: 0.85,
+          displayAverageBrightness: 0.85,
           baseSpriteScale: 1.6,
           colorHex: 0x22c55e,
+          luxField: {
+            id: `${boardId ?? "alpha"}-pwr-lux`,
+            fieldName: "Lux",
+            worldPosition: { x: boardOrigin.x + 2.05, y: boardOrigin.y + 0.95, z: boardOrigin.z - 3.25 },
+            intensity: boardProfile.luxPerAmpAt100mm * (boardProfile.ratedAmps * 0.85),
+            colorHex: 0x22c55e,
+            enabled: true,
+          },
         });
       }
 
       // LED 3: Activity / RX / TX Status LED (Sky Blue)
-      const led3Light = boardMesh.getObjectByName("alpha-led3-light") as THREE.PointLight;
-      const led3Sprite = boardMesh.getObjectByName("alpha-led3-sprite") as THREE.Sprite;
-      const led3Mesh = boardMesh.getObjectByName("alpha-led3-led") as THREE.Mesh;
+      const led3Light = (boardMesh.getObjectByName("alpha-led3-light") || boardMesh.getObjectByName("alpha-rx-light")) as THREE.PointLight;
+      const led3Sprite = (boardMesh.getObjectByName("alpha-led3-sprite") || boardMesh.getObjectByName("alpha-rx-sprite")) as THREE.Sprite;
+      const led3Mesh = (boardMesh.getObjectByName("alpha-led3-led") || boardMesh.getObjectByName("alpha-rx-led")) as THREE.Mesh;
       if (led3Light) {
+        const isRxActive = Boolean(isSimulating || (simulationState?.activeLeds?.size ?? 0) > 0);
         dynamicLedsRef.current.push({
-          light: led3Light,
+          id: `${boardId ?? "alpha"}-rx`,
+          sceneLamp: led3Light,
           glowSprite: led3Sprite,
-          ledMat: led3Mesh?.material as THREE.MeshPhysicalMaterial,
-          isActive: Boolean(isSimulating || (simulationState?.activeLeds?.size ?? 0) > 0),
+          bulbMeshMat: led3Mesh?.material as THREE.MeshPhysicalMaterial,
+          profile: boardProfile,
+          isActive: isRxActive,
+          currentAmps: isRxActive ? boardProfile.ratedAmps * 0.8 : 0,
+          targetBrightness: isRxActive ? 0.8 : 0,
+          displayAverageBrightness: isRxActive ? 0.8 : 0,
           baseSpriteScale: 1.6,
           colorHex: 0x38bdf8,
+          luxField: {
+            id: `${boardId ?? "alpha"}-rx-lux`,
+            fieldName: "Lux",
+            worldPosition: { x: boardOrigin.x + 2.05, y: boardOrigin.y + 0.95, z: boardOrigin.z - 2.23 },
+            intensity: isRxActive ? boardProfile.luxPerAmpAt100mm * (boardProfile.ratedAmps * 0.8) : 0,
+            colorHex: 0x38bdf8,
+            enabled: isRxActive,
+          },
         });
       }
     };
@@ -2830,7 +3092,7 @@ export function Explore3DWorkspace({
       });
       standaloneAlpha.position.set(0, 0, 0);
       dynamicGroup.add(standaloneAlpha);
-      registerBoardLeds(standaloneAlpha);
+      registerBoardLeds(standaloneAlpha, { x: 0, y: 0, z: 0 });
       return;
     }
 
@@ -2876,7 +3138,7 @@ export function Explore3DWorkspace({
             isSimulating,
             isPin13High: boardPin13High,
           });
-          registerBoardLeds(meshGroup, comp.id);
+          registerBoardLeds(meshGroup, { x: posX, y: elevationY, z: posZ }, comp.id);
           break;
         }
 
@@ -2895,16 +3157,32 @@ export function Explore3DWorkspace({
           const ptLight = (meshGroup as any).pointLight || (meshGroup.getObjectByName("component-light") as THREE.PointLight);
           const glowSprite = (meshGroup as any).glowSprite || (meshGroup.getObjectByName("led-glow-sprite") as THREE.Sprite);
           const ledMat = (meshGroup as any).ledMat;
+          const profile = COMPONENT_LIGHTING_PROFILES.led;
+          const colorHex = (meshGroup as any).colorHex ?? 0xef4444;
 
           if (ptLight) {
             dynamicLedsRef.current.push({
-              light: ptLight,
+              id: comp.id,
+              sceneLamp: ptLight,
               glowSprite,
-              ledMat,
+              bulbMeshMat: ledMat,
+              profile,
               isActive: isGlowing,
+              isBurst: Boolean(simulationState?.burstLeds?.has(comp.id)),
+              currentAmps: isGlowing ? profile.ratedAmps : 0,
+              targetBrightness: isGlowing ? 1 : 0,
+              displayAverageBrightness: isGlowing ? 1 : 0,
               baseSpriteScale: 3.6,
-              colorHex: (meshGroup as any).colorHex ?? 0xef4444,
+              colorHex,
               compId: comp.id,
+              luxField: {
+                id: `${comp.id}-lux`,
+                fieldName: "Lux",
+                worldPosition: { x: posX, y: elevationY + 2.4, z: posZ },
+                intensity: isGlowing ? profile.luxPerAmpAt100mm * profile.ratedAmps : 0,
+                colorHex,
+                enabled: isGlowing,
+              },
             });
           }
           break;
@@ -2917,16 +3195,32 @@ export function Explore3DWorkspace({
           const glowSprite = (meshGroup as any).glowSprite;
           const ledMat = (meshGroup as any).ledMat;
           const isGlowing = Boolean(channels.red || channels.green || channels.blue);
+          const profile = COMPONENT_LIGHTING_PROFILES["rgb-led"];
+          const colorHex = (meshGroup as any).colorHex ?? 0xffffff;
 
           if (ptLight) {
             dynamicLedsRef.current.push({
-              light: ptLight,
+              id: comp.id,
+              sceneLamp: ptLight,
               glowSprite,
-              ledMat,
+              bulbMeshMat: ledMat,
+              profile,
               isActive: isGlowing,
+              isBurst: Boolean(simulationState?.burstLeds?.has(comp.id)),
+              currentAmps: isGlowing ? profile.ratedAmps : 0,
+              targetBrightness: isGlowing ? 1 : 0,
+              displayAverageBrightness: isGlowing ? 1 : 0,
               baseSpriteScale: 3.8,
-              colorHex: (meshGroup as any).colorHex ?? 0xffffff,
+              colorHex,
               compId: comp.id,
+              luxField: {
+                id: `${comp.id}-lux`,
+                fieldName: "Lux",
+                worldPosition: { x: posX, y: elevationY + 2.4, z: posZ },
+                intensity: isGlowing ? profile.luxPerAmpAt100mm * profile.ratedAmps : 0,
+                colorHex,
+                enabled: isGlowing,
+              },
             });
           }
           break;
@@ -3041,12 +3335,44 @@ export function Explore3DWorkspace({
             simulationState?.lcdOutputs?.[comp.id]?.row2 ||
             "Digital Twin";
           meshGroup = createLcd16x23DMesh(row1, row2);
+          const screenLamp = (meshGroup as any).screenLamp as THREE.PointLight | undefined;
+          const screenMat = (meshGroup as any).screenMat as THREE.MeshStandardMaterial | undefined;
+          const isLcdLit = Boolean(simulationState?.activeLcds?.has(comp.id) || isSimulating);
+          if (screenLamp) {
+            const profile = COMPONENT_LIGHTING_PROFILES.lcd;
+            dynamicLedsRef.current.push({
+              id: comp.id,
+              sceneLamp: screenLamp,
+              bulbMeshMat: screenMat,
+              profile,
+              isActive: isLcdLit,
+              currentAmps: isLcdLit ? profile.ratedAmps : 0,
+              targetBrightness: isLcdLit ? 1 : 0,
+              displayAverageBrightness: isLcdLit ? 1 : 0,
+              baseSpriteScale: 1,
+              colorHex: 0x38bdf8,
+              compId: comp.id,
+              luxField: {
+                id: `${comp.id}-lux`,
+                fieldName: "Lux",
+                worldPosition: { x: posX, y: elevationY + 1.8, z: posZ },
+                intensity: isLcdLit ? profile.luxPerAmpAt100mm * profile.ratedAmps : 0,
+                colorHex: 0x38bdf8,
+                enabled: isLcdLit,
+              },
+            });
+          }
           break;
         }
 
-        case "photoresistor":
+        case "photoresistor": {
           meshGroup = createPhotoresistor3DMesh();
+          ldrReceiversRef.current.push({
+            compId: comp.id,
+            worldPosition: { x: posX, y: elevationY + 1.75, z: posZ },
+          });
           break;
+        }
 
         case "capacitor":
           meshGroup = createCapacitor3DMesh();
@@ -3081,6 +3407,32 @@ export function Explore3DWorkspace({
             simulationState?.lcdOutputs?.[comp.id]?.row2 ||
             String(comp.properties["textRow2"] || "128x64 I2C");
           meshGroup = createOled3DMesh(isOledActive, row1, row2);
+          const screenLamp = (meshGroup as any).screenLamp as THREE.PointLight | undefined;
+          const screenMat = (meshGroup as any).screenMat as THREE.MeshStandardMaterial | undefined;
+          if (screenLamp) {
+            const profile = COMPONENT_LIGHTING_PROFILES.oled;
+            dynamicLedsRef.current.push({
+              id: comp.id,
+              sceneLamp: screenLamp,
+              bulbMeshMat: screenMat,
+              profile,
+              isActive: isOledActive,
+              currentAmps: isOledActive ? profile.ratedAmps : 0,
+              targetBrightness: isOledActive ? 1 : 0,
+              displayAverageBrightness: isOledActive ? 1 : 0,
+              baseSpriteScale: 1,
+              colorHex: 0x38bdf8,
+              compId: comp.id,
+              luxField: {
+                id: `${comp.id}-lux`,
+                fieldName: "Lux",
+                worldPosition: { x: posX, y: elevationY + 1.5, z: posZ },
+                intensity: isOledActive ? profile.luxPerAmpAt100mm * profile.ratedAmps : 0,
+                colorHex: 0x38bdf8,
+                enabled: isOledActive,
+              },
+            });
+          }
           break;
         }
 
@@ -3187,26 +3539,39 @@ export function Explore3DWorkspace({
 
     // Immediate lightweight pass + 100ms debounced Verlet physics settle pass
     buildPhysicsWires(true);
-    const rebakeTimer = window.setTimeout(() => {
-      buildPhysicsWires(false);
-    }, 100);
-
-    return () => {
-      window.clearTimeout(rebakeTimer);
-      while (wireContainer.children.length > 0) {
-        const oldWire = wireContainer.children[0];
-        if (oldWire) {
-          disposeWireGroup(oldWire);
-          wireContainer.remove(oldWire);
-        }
-      }
+    if (rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
+    builtSceneSigRef.current = {
+      components,
+      connections,
+      coordinateTransform,
+      isAlphaModelReady,
     };
+
+    rebakeTimerRef.current = window.setTimeout(() => {
+      rebakeTimerRef.current = null;
+      buildPhysicsWires(false);
+      if (rendererRef.current) {
+        rendererRef.current.shadowMap.needsUpdate = true;
+      }
+    }, 100);
   }, [
+    isActive,
     components,
     connections,
     coordinateTransform,
     isAlphaModelReady,
   ]);
+
+  useEffect(() => {
+    return () => {
+      if (rebakeTimerRef.current !== null) {
+        window.clearTimeout(rebakeTimerRef.current);
+        rebakeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Lightweight effect: Sync MCU pin states and simulation outputs with 3D models in place without rebuilding scene
   useEffect(() => {
@@ -3214,23 +3579,79 @@ export function Explore3DWorkspace({
 
     dynamicLedsRef.current.forEach((led) => {
       const isBurst = Boolean(led.compId && simulationState?.burstLeds?.has(led.compId));
+      led.isBurst = isBurst;
       if (isBurst) {
         led.isActive = false;
-        led.light.intensity = 0;
+        led.currentAmps = 0;
+        led.targetBrightness = 0;
+        led.displayAverageBrightness = 0;
+        led.sceneLamp.intensity = 0;
         if (led.glowSprite) led.glowSprite.visible = false;
-        if (led.ledMat) {
-          led.ledMat.color.setHex(0x18181b);
-          led.ledMat.emissive.setHex(0x000000);
-          led.ledMat.emissiveIntensity = 0;
-          led.ledMat.roughness = 0.95;
+        if (led.bulbMeshMat) {
+          led.bulbMeshMat.color.setHex(0x18181b);
+          led.bulbMeshMat.emissive.setHex(0x000000);
+          led.bulbMeshMat.emissiveIntensity = 0;
+          led.bulbMeshMat.roughness = 0.95;
         }
-      } else if (led.boardId) {
+        return;
+      }
+
+      if (led.boardId) {
         const boardPins = boardPinStates[led.boardId] ?? mcuPinStates;
-        led.isActive = Boolean(boardPins["13"] ?? boardPins["D13"]);
-      } else if (led.light.name.includes("d13") || (led.compId && led.compId.includes("13"))) {
+        const high = Boolean(boardPins["13"] ?? boardPins["D13"]);
+        led.isActive = high;
+        led.currentAmps = high ? led.profile.ratedAmps : 0;
+        led.targetBrightness = high ? 1 : 0;
+      } else if (led.id.endsWith("-pwr")) {
+        led.isActive = true;
+        led.currentAmps = led.profile.ratedAmps * 0.85;
+        led.targetBrightness = 0.85;
+      } else if (led.id.endsWith("-rx")) {
+        const rxHigh = Boolean(isSimulating || (simulationState?.activeLeds?.size ?? 0) > 0);
+        led.isActive = rxHigh;
+        led.currentAmps = rxHigh ? led.profile.ratedAmps * 0.8 : 0;
+        led.targetBrightness = rxHigh ? 0.8 : 0;
+      } else if (led.sceneLamp.name.includes("d13") || (led.compId && led.compId.includes("13"))) {
         led.isActive = isPin13High;
+        led.currentAmps = isPin13High ? led.profile.ratedAmps : 0;
+        led.targetBrightness = isPin13High ? 1 : 0;
+      } else if (led.profile === COMPONENT_LIGHTING_PROFILES.oled) {
+        const activeOled = Boolean(led.compId && simulationState?.activeLcds?.has(led.compId));
+        led.isActive = activeOled;
+        led.currentAmps = activeOled ? led.profile.ratedAmps : 0;
+        led.targetBrightness = activeOled ? 1 : 0;
+      } else if (led.profile === COMPONENT_LIGHTING_PROFILES.lcd) {
+        const activeLcd = Boolean(
+          (led.compId && simulationState?.activeLcds?.has(led.compId)) || isSimulating
+        );
+        led.isActive = activeLcd;
+        led.currentAmps = activeLcd ? led.profile.ratedAmps : 0;
+        led.targetBrightness = activeLcd ? 1 : 0;
+      } else if (led.profile === COMPONENT_LIGHTING_PROFILES["rgb-led"] && led.compId) {
+        const ch = simulationState?.rgbLedChannels?.[led.compId];
+        const rgbActive = Boolean(ch?.red || ch?.green || ch?.blue || simulationState?.activeLeds?.has(led.compId));
+        led.isActive = rgbActive;
+        led.currentAmps = rgbActive ? led.profile.ratedAmps : 0;
+        led.targetBrightness = rgbActive ? 1 : 0;
+        if (ch && rgbActive) {
+          const mixedHex = new THREE.Color(ch.red ? 1 : 0, ch.green ? 1 : 0, ch.blue ? 1 : 0).getHex();
+          led.colorHex = mixedHex;
+          led.luxField.colorHex = mixedHex;
+          led.sceneLamp.color.setHex(mixedHex);
+          if (led.bulbMeshMat) {
+            led.bulbMeshMat.color.setHex(mixedHex);
+            led.bulbMeshMat.emissive.setHex(mixedHex);
+          }
+          if (led.glowSprite && led.glowSprite.material instanceof THREE.SpriteMaterial) {
+            led.glowSprite.material.map = getGlowTexture(mixedHex);
+            led.glowSprite.material.needsUpdate = true;
+          }
+        }
       } else if (led.compId) {
-        led.isActive = Boolean(simulationState?.activeLeds?.has(led.compId));
+        const active = Boolean(simulationState?.activeLeds?.has(led.compId));
+        led.isActive = active;
+        led.currentAmps = active ? led.profile.ratedAmps : 0;
+        led.targetBrightness = active ? 1 : 0;
       }
     });
 
@@ -3296,32 +3717,78 @@ export function Explore3DWorkspace({
     });
   }, [showLabels, showPins]);
 
-  // Animation and Simulation Loop
+  // Native Refresh Animation Loop (120FPS delta-scaled component animations + damped camera + 3-layer Lighting)
   useEffect(() => {
-    let animId = 0;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
+    if (!isActive) return;
 
-      // Auto-Rotate / Turntable (Rotating left-to-right)
-      if (isAutoRotate) {
-        sphericalRef.current.theta -= 0.005;
+    let animId = 0;
+    let prevTimeMs = performance.now();
+    let lastShadowUpdateMs = 0;
+
+    const animate = (nowMs: number) => {
+      animId = requestAnimationFrame(animate);
+      if (!isActiveRef.current) return;
+
+      const deltaSec = Math.max(0.0005, Math.min(0.05, (nowMs - prevTimeMs) * 0.001));
+      prevTimeMs = nowMs;
+      const time = nowMs * 0.001;
+
+      const curAutoRotate = isAutoRotateRef.current;
+      const curSimulating = isSimulatingRef.current;
+      const curSimState = simulationStateRef.current;
+
+      // Auto-Rotate / Turntable (delta-scaled for consistent speed at 60/120/144Hz)
+      if (curAutoRotate) {
+        targetSphericalRef.current.theta -= deltaSec * 0.30;
+      }
+
+      // Smooth damped camera orbit / pan / zoom / presets
+      const camDamp = 1 - Math.exp(-26 * deltaSec);
+      const curSph = sphericalRef.current;
+      const tgtSph = targetSphericalRef.current;
+      const curTgt = targetRef.current;
+      const tgtLook = targetLookAtRef.current;
+
+      const dTheta = tgtSph.theta - curSph.theta;
+      const dPhi = tgtSph.phi - curSph.phi;
+      const dRadius = tgtSph.radius - curSph.radius;
+      const dPanX = tgtLook.x - curTgt.x;
+      const dPanY = tgtLook.y - curTgt.y;
+      const dPanZ = tgtLook.z - curTgt.z;
+
+      if (
+        Math.abs(dTheta) > 1e-5 ||
+        Math.abs(dPhi) > 1e-5 ||
+        Math.abs(dRadius) > 1e-4 ||
+        Math.abs(dPanX) > 1e-4 ||
+        Math.abs(dPanY) > 1e-4 ||
+        Math.abs(dPanZ) > 1e-4
+      ) {
+        curSph.theta += dTheta * camDamp;
+        curSph.phi += dPhi * camDamp;
+        curSph.radius += dRadius * camDamp;
+        curTgt.x += dPanX * camDamp;
+        curTgt.y += dPanY * camDamp;
+        curTgt.z += dPanZ * camDamp;
         updateCameraPosition();
       }
 
-      const time = performance.now() * 0.001;
+      let hasMovingShadowActors = false;
 
-      // 1. DC Motors: Rapid spinning fan & propeller blur (motor housing stays stationary)
+      // 1. DC Motors: Delta-scaled high-speed fan & propeller rotation at native FPS
+      const motorStep = deltaSec * 22.8;
       animatedMotorsRef.current.forEach((motor) => {
         const isMotorRunning =
-          isSimulating &&
-          (!simulationState?.activeMotors ||
-            simulationState.activeMotors.size === 0 ||
-            (motor.compId ? simulationState.activeMotors.has(motor.compId) : true));
+          curSimulating &&
+          (!curSimState?.activeMotors ||
+            curSimState.activeMotors.size === 0 ||
+            (motor.compId ? curSimState.activeMotors.has(motor.compId) : true));
         if (isMotorRunning) {
+          hasMovingShadowActors = true;
           if (motor.isVertical) {
-            motor.shaftGroup.rotation.y += 0.38;
+            motor.shaftGroup.rotation.y += motorStep;
           } else {
-            motor.shaftGroup.rotation.x += 0.38;
+            motor.shaftGroup.rotation.x += motorStep;
           }
           if (motor.blurDisc) {
             motor.blurDisc.visible = true;
@@ -3335,31 +3802,29 @@ export function Explore3DWorkspace({
         }
       });
 
-      // 2. Servo Motors: Smooth arm rotation and sweeping
+      // 2. Servo Motors: Frame-rate independent smooth arm rotation & sweeping
+      const servoAlpha = 1 - Math.exp(-8.5 * deltaSec);
       animatedServosRef.current.forEach((servo) => {
-        if (isSimulating) {
-          // If simulation provides a commanded angle, track it; otherwise sweep smoothly 25° - 155°
-          const commanded = simulationState?.servoAngles?.[servo.compId];
+        if (curSimulating) {
+          hasMovingShadowActors = true;
+          const commanded = curSimState?.servoAngles?.[servo.compId];
           const target = typeof commanded === "number" ? commanded : 90 + Math.sin(time * 2.2) * 65;
           servo.targetAngle = target;
-          servo.currentAngle += (servo.targetAngle - servo.currentAngle) * 0.12;
-        } else {
-          servo.currentAngle += (servo.targetAngle - servo.currentAngle) * 0.15;
+          servo.currentAngle += (servo.targetAngle - servo.currentAngle) * servoAlpha;
+        } else if (Math.abs(servo.targetAngle - servo.currentAngle) > 0.01) {
+          hasMovingShadowActors = true;
+          servo.currentAngle += (servo.targetAngle - servo.currentAngle) * servoAlpha;
         }
         servo.hornGroup.rotation.y = THREE.MathUtils.degToRad(servo.currentAngle - 90);
       });
 
-      // 3. Ultrasonic Sensors: Single acoustic ripple wavefronts propagating forward
+      // 3. Ultrasonic Sensors: Continuous acoustic ripple wavefronts propagating forward
       animatedUltrasonicsRef.current.forEach((us) => {
         us.ripples.forEach((rip) => {
-          // Continuous single ripple cycle
           const p = (time * 0.75 + rip.phaseOffset) % 1.0;
-          // Travel forward along +Z from transducer face (z = 0.3 to 14.5)
           rip.group.position.z = 0.3 + p * 14.2;
-          // Expand radius
           const scale = 0.8 + p * 4.2;
           rip.group.scale.set(scale, scale, 1);
-          // Opacity fade-out curve (peaks at p~0.15, fades to 0 as it leaves)
           const op = Math.sin(p * Math.PI) * 0.85;
           rip.ringMat.opacity = Math.max(0, op);
           rip.innerMat.opacity = Math.max(0, op * 0.35);
@@ -3368,7 +3833,7 @@ export function Explore3DWorkspace({
 
       // 4. Buzzers: Acoustic sound vibrations
       animatedBuzzersRef.current.forEach((bz) => {
-        if (bz.isActive || isSimulating) {
+        if (bz.isActive || curSimulating) {
           bz.rings.forEach((ring) => {
             const p = (time * 1.5 + ring.phaseOffset) % 1.0;
             ring.mesh.position.y = 1.85 + p * 4.0;
@@ -3383,42 +3848,46 @@ export function Explore3DWorkspace({
         }
       });
 
-      // 5. LEDs: Luminous breathing glow aura and dynamic point lights
+      // 5. Three-Layer Component Lighting: Emissive Mesh + Real 3D Scene Light + Physical "Lux" Field
       dynamicLedsRef.current.forEach((led) => {
-        if (led.isActive) {
-          // Subtle organic luminous breathing pulse
-          const pulse = 1.0 + 0.06 * Math.sin(time * 8.5);
-          led.light.intensity = 3.2 * pulse;
-          if (led.glowSprite) {
-            led.glowSprite.visible = true;
-            const s = led.baseSpriteScale * pulse;
-            led.glowSprite.scale.set(s, s, 1);
-            if (led.glowSprite.material instanceof THREE.SpriteMaterial) {
-              led.glowSprite.material.opacity = Math.min(1, 0.85 + 0.15 * Math.sin(time * 8.5));
-            }
-          }
-          if (led.ledMat) {
-            led.ledMat.emissiveIntensity = 3.5 * pulse;
-          }
-        } else {
-          led.light.intensity = 0;
-          if (led.glowSprite) led.glowSprite.visible = false;
-          if (led.ledMat) led.ledMat.emissiveIntensity = 0.08;
-        }
+        stepComponentLightingEntry(led, deltaSec, time);
       });
+
+      // 6. Sample Physical "Lux" Field at all Photoresistor (LDR) receivers
+      if (ldrReceiversRef.current.length > 0 && nowMs - lastLuxReportTimeRef.current > 180) {
+        lastLuxReportTimeRef.current = nowMs;
+        const roomLux = GLOBAL_LIGHTING_PRESETS[lightingModeRef.current].roomAmbientLux;
+        const activeEmitters = dynamicLedsRef.current.map((e) => e.luxField);
+        const nextSampled: Record<string, number> = {};
+        let changed = false;
+        ldrReceiversRef.current.forEach((ldr) => {
+          const lux = sampleLuxFieldAtPosition(ldr.worldPosition, activeEmitters, roomLux);
+          nextSampled[ldr.compId] = lux;
+          if (Math.abs((ldrSampledLuxRef.current[ldr.compId] ?? -1) - lux) >= 1) {
+            changed = true;
+          }
+        });
+        if (changed) {
+          ldrSampledLuxRef.current = nextSampled;
+          setLdrSampledLux(nextSampled);
+        }
+      }
 
       const scene = sceneRef.current;
       const camera = cameraRef.current;
       const renderer = rendererRef.current;
       if (scene && camera && renderer) {
+        if (hasMovingShadowActors && nowMs - lastShadowUpdateMs > 66) {
+          lastShadowUpdateMs = nowMs;
+          renderer.shadowMap.needsUpdate = true;
+        }
         renderer.render(scene, camera);
-        updateGizmoOrientation();
       }
     };
-    animate();
+    animId = requestAnimationFrame(animate);
 
     return () => cancelAnimationFrame(animId);
-  }, [isAutoRotate, isSimulating, updateCameraPosition, simulationState, updateGizmoOrientation]);
+  }, [isActive, updateCameraPosition]);
 
   // Pointer Controls for 3D Camera Manipulation & Interactive Raycast Selection
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -3426,6 +3895,11 @@ export function Explore3DWorkspace({
     prevPointerRef.current = { x: e.clientX, y: e.clientY };
     pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
     pointerDownTimeRef.current = performance.now();
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable in synthetic tests
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -3437,29 +3911,35 @@ export function Explore3DWorkspace({
     if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || cameraMode === "pan") {
       // Pan camera target
       const panSpeed = 0.045;
-      targetRef.current.x -= deltaX * panSpeed;
-      targetRef.current.z -= deltaY * panSpeed;
+      targetLookAtRef.current.x -= deltaX * panSpeed;
+      targetLookAtRef.current.z -= deltaY * panSpeed;
     } else if (cameraMode === "zoom") {
       // Zoom
       const zoomSpeed = 0.08;
-      sphericalRef.current.radius = Math.max(
+      targetSphericalRef.current.radius = Math.max(
         10,
-        Math.min(90, sphericalRef.current.radius + deltaY * zoomSpeed)
+        Math.min(90, targetSphericalRef.current.radius + deltaY * zoomSpeed)
       );
     } else {
       // Orbit
       const rotateSpeed = 0.007;
-      sphericalRef.current.theta -= deltaX * rotateSpeed;
-      sphericalRef.current.phi = Math.max(
+      targetSphericalRef.current.theta -= deltaX * rotateSpeed;
+      targetSphericalRef.current.phi = Math.max(
         0.05,
-        Math.min(Math.PI / 2 - 0.02, sphericalRef.current.phi - deltaY * rotateSpeed)
+        Math.min(Math.PI / 2 - 0.02, targetSphericalRef.current.phi - deltaY * rotateSpeed)
       );
     }
-    updateCameraPosition();
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     isInteractingRef.current = false;
+    try {
+      if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
     const dist = Math.hypot(
       e.clientX - pointerDownPosRef.current.x,
       e.clientY - pointerDownPosRef.current.y
@@ -3518,13 +3998,11 @@ export function Explore3DWorkspace({
   };
 
   const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
     const zoomSpeed = 0.04;
-    sphericalRef.current.radius = Math.max(
+    targetSphericalRef.current.radius = Math.max(
       10,
-      Math.min(90, sphericalRef.current.radius + e.deltaY * zoomSpeed)
+      Math.min(90, targetSphericalRef.current.radius + e.deltaY * zoomSpeed)
     );
-    updateCameraPosition();
   };
 
   // Camera Presets
@@ -3535,20 +4013,19 @@ export function Explore3DWorkspace({
     }
     switch (preset) {
       case "iso":
-        sphericalRef.current = { radius: 46, theta: Math.PI / 4, phi: Math.PI / 3.2 };
+        targetSphericalRef.current = { radius: 46, theta: Math.PI / 4, phi: Math.PI / 3.2 };
         break;
       case "top":
-        sphericalRef.current = { radius: 52, theta: 0, phi: 0.05 };
+        targetSphericalRef.current = { radius: 52, theta: 0, phi: 0.05 };
         break;
       case "front":
-        sphericalRef.current = { radius: 44, theta: 0, phi: Math.PI / 2.1 };
+        targetSphericalRef.current = { radius: 44, theta: 0, phi: Math.PI / 2.1 };
         break;
       case "side":
-        sphericalRef.current = { radius: 44, theta: Math.PI / 2, phi: Math.PI / 2.1 };
+        targetSphericalRef.current = { radius: 44, theta: Math.PI / 2, phi: Math.PI / 2.1 };
         break;
     }
-    targetRef.current.set(0, 2, 0);
-    updateCameraPosition();
+    targetLookAtRef.current.set(0, 2, 0);
   };
 
   // Toggle Grid
@@ -3580,10 +4057,16 @@ export function Explore3DWorkspace({
       if (c.type === "alpha" || c.type === "astronics-alpha" || displayName === "Astronia Alpha" || displayName === "Astronics Alpha" || displayName.toLowerCase().includes("alpha")) {
         displayName = "Astronics Alpha";
       }
+      const sampledLux = c.type === "photoresistor" ? ldrSampledLux[c.id] : undefined;
       return {
         id: c.id,
         name: displayName,
-        type: (c.type === "alpha" || c.type === "astronics-alpha") ? "ASTRONICS-ALPHA" : c.type.toUpperCase(),
+        type:
+          c.type === "alpha" || c.type === "astronics-alpha"
+            ? "ASTRONICS-ALPHA"
+            : sampledLux !== undefined
+              ? `${c.type.toUpperCase()} · ${Math.round(sampledLux)} lx`
+              : c.type.toUpperCase(),
         status: "Synced with 2D Simulator",
         x: c.x,
         y: c.y,
@@ -3602,7 +4085,7 @@ export function Explore3DWorkspace({
     }
 
     return items;
-  }, [components, connections]);
+  }, [components, connections, ldrSampledLux]);
 
   const filteredObjects = sceneObjects.filter((obj) =>
     obj.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -3690,9 +4173,9 @@ export function Explore3DWorkspace({
                   <div className="astronia-explore-obj-left">
                     <div className="astronia-explore-obj-thumb">
                       {obj.id === "alpha" || obj.type.toLowerCase().includes("alpha") || obj.name.toLowerCase().includes("alpha") ? (
-                        renderComponentSymbol("alpha", isDark, "w-full h-full p-0.5")
+                        renderComponentSymbol("alpha", isDark, "w-full h-full p-0.5", isDark ? undefined : "#efe3d0")
                       ) : (
-                        renderComponentSymbol(obj.type.toLowerCase(), isDark, "w-full h-full p-0.5")
+                        renderComponentSymbol(obj.type.toLowerCase(), isDark, "w-full h-full p-0.5", isDark ? undefined : "#efe3d0")
                       )}
                     </div>
                     <div className="astronia-explore-obj-meta">
@@ -3824,7 +4307,7 @@ export function Explore3DWorkspace({
           </div>
 
           {/* Top Floating Viewport Toolbar */}
-          <div className="astronia-explore-floating-toolbar" role="group" aria-label="Camera view presets and zoom">
+          <div data-tour="explore-top-controls" className="astronia-explore-floating-toolbar" role="group" aria-label="Camera view presets and zoom">
             <button
               type="button"
               data-tour="explore-views"
@@ -3920,7 +4403,7 @@ export function Explore3DWorkspace({
           </div>
 
           {/* Bottom Floating Control Dock */}
-          <div className="astronia-explore-bottom-dock" role="toolbar" aria-label="Viewport controls">
+          <div data-tour="explore-bottom-controls" className="astronia-explore-bottom-dock" role="toolbar" aria-label="Viewport controls">
             <button
               type="button"
               data-tour="explore-nav-modes"
@@ -3994,6 +4477,18 @@ export function Explore3DWorkspace({
             >
               <span>Labels</span>
             </button>
+
+            <button
+              type="button"
+              data-tour="explore-toggles"
+              className={`astronia-explore-dock-btn toggle ${isRoomDimmed ? "active" : ""}`}
+              onClick={() => setIsRoomDimmed((prev) => !prev)}
+              aria-pressed={isRoomDimmed}
+              aria-label="Toggle Dark Room Environment Lighting"
+              title="Dim global workspace lighting so component lights stand out"
+            >
+              <span>Dim Room</span>
+            </button>
           </div>
         </div>
       </div>
@@ -4001,4 +4496,4 @@ export function Explore3DWorkspace({
   );
 }
 
-export default Explore3DWorkspace;
+export default React.memo(Explore3DWorkspace);

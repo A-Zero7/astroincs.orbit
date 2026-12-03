@@ -2,6 +2,7 @@
 // No dependencies; requires `arduino-cli` with the arduino:avr core installed (see Dockerfile).
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,29 @@ const FQBN = "arduino:avr:uno";
 const MAX_BODY_BYTES = 256 * 1024;
 const COMPILE_TIMEOUT_MS = 60_000;
 const MAX_CONCURRENT = Number(process.env.MAX_CONCURRENT ?? 2);
+
+function resolveArduinoCli() {
+  const explicit = process.env.ARDUINO_CLI_PATH?.trim();
+  if (explicit) return explicit;
+
+  const candidates =
+    process.platform === "win32"
+      ? [
+          join(process.env.LOCALAPPDATA ?? "", "Programs", "Arduino IDE", "resources", "app", "lib", "backend", "resources", "arduino-cli.exe"),
+          join(process.env.ProgramFiles ?? "C:\\Program Files", "Arduino IDE", "resources", "app", "lib", "backend", "resources", "arduino-cli.exe"),
+          join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Arduino IDE", "resources", "app", "lib", "backend", "resources", "arduino-cli.exe"),
+        ]
+      : process.platform === "darwin"
+      ? ["/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"]
+      : [];
+
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return "arduino-cli";
+}
+
+const ARDUINO_CLI = resolveArduinoCli();
 
 let running = 0;
 
@@ -65,7 +89,7 @@ async function compile(sketch) {
     await mkdir(sketchDir);
     await writeFile(join(sketchDir, "sketch.ino"), sketch, "utf8");
     const { error, stdout, stderr } = await run(
-      "arduino-cli",
+      ARDUINO_CLI,
       ["compile", "--fqbn", FQBN, "--output-dir", outDir, sketchDir],
       { timeout: COMPILE_TIMEOUT_MS, cwd: root }
     );
@@ -87,7 +111,7 @@ async function compile(sketch) {
 
 const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") return send(res, 204, {});
-  if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, fqbn: FQBN });
+  if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, fqbn: FQBN, cli: ARDUINO_CLI });
   if (req.method !== "POST" || req.url !== "/compile") return send(res, 404, { success: false, error: "Not found." });
 
   if (running >= MAX_CONCURRENT) {
@@ -111,4 +135,12 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`ORBIT AVR compiler listening on :${PORT} (${FQBN})`));
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    console.log(`ORBIT AVR compiler port :${PORT} is already in use.`);
+    process.exit(0);
+  }
+  throw err;
+});
+
+server.listen(PORT, () => console.log(`ORBIT AVR compiler listening on :${PORT} (${FQBN}, cli=${ARDUINO_CLI})`));

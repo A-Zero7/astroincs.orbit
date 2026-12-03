@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { ChevronDown, Check } from "lucide-react";
+import { ChevronDown, Check, Usb, Upload, Unplug, RefreshCw, AlertTriangle } from "lucide-react";
 import {
   webSerialHardware,
   type DetectedBoardInfo,
@@ -13,6 +13,8 @@ interface HardwarePortSelectorProps {
   onShowNotification?: ((message: string) => void) | undefined;
 }
 
+const DEFAULT_BOARD = "Astronics Alpha";
+
 const PRESET_BOARDS: { company: string; model: string; mcu: string; baudRate: number; protocol: FlashProtocol }[] = [
   { company: "Astronics", model: "Astronics Alpha", mcu: "ATmega328P @ 16MHz", baudRate: 115200, protocol: "stk500v1" },
   { company: "Arduino", model: "Arduino Uno R3", mcu: "ATmega328P @ 16MHz", baudRate: 115200, protocol: "stk500v1" },
@@ -23,14 +25,12 @@ const PRESET_BOARDS: { company: string; model: string; mcu: string; baudRate: nu
 ];
 
 const getDisplayBoardTitle = (boardInfo: DetectedBoardInfo | null) => {
-  if (!boardInfo) return "Astronics Alpha";
+  if (!boardInfo) return DEFAULT_BOARD;
   const company = (boardInfo.company || "").trim();
   const model = (boardInfo.model || "").trim();
-  if (!company) return model || "Astronics Alpha";
+  if (!company) return model || DEFAULT_BOARD;
   if (!model) return company;
-  if (model.toLowerCase().startsWith(company.toLowerCase())) {
-    return model;
-  }
+  if (model.toLowerCase().startsWith(company.toLowerCase())) return model;
   return `${company} ${model}`;
 };
 
@@ -62,29 +62,24 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
     return unsubscribe;
   }, []);
 
-  // Close dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isOpen]);
-
-  // Close dropdown on Escape
+  // Close on outside click
   useEffect(() => {
     if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setIsOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [isOpen]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsOpen(false);
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [isOpen]);
 
   const handleConnectPort = async () => {
@@ -93,7 +88,6 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
       if (connected) {
         onShowNotification?.(`Connected to ${getDisplayBoardTitle(connected)} (${connected.portLabel})`);
       }
-      setIsOpen(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to select port";
       onShowNotification?.(`Connection error: ${msg}`);
@@ -103,7 +97,12 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
   const handleDisconnect = async () => {
     await webSerialHardware.disconnect();
     onShowNotification?.("Hardware board disconnected.");
+  };
+
+  const handleUpload = () => {
     setIsOpen(false);
+    if (onFlashCode) onFlashCode();
+    else window.dispatchEvent(new CustomEvent("astronia:flash-hardware"));
   };
 
   const handleSelectPreset = (preset: (typeof PRESET_BOARDS)[0]) => {
@@ -117,159 +116,169 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
     };
     webSerialHardware.setBoardOverride(updated);
     onShowNotification?.(`Target board set to ${preset.model}`);
-    setIsOpen(false);
   };
 
-  const activeLabel = board
-    ? `${getDisplayBoardTitle(board)} (${board.portLabel})`
-    : isConnected
-    ? "Astronics Alpha (COM3)"
-    : "Astronics Alpha (COM3)";
+  const boardTitle = getDisplayBoardTitle(board);
+  const portLabel = board?.portLabel || "COM3";
+  const mcu = board?.mcu || "ATmega328P @ 16MHz";
+  const baud = board?.baudRate || 115200;
+  const activeModel = board?.model || DEFAULT_BOARD;
 
-  const isFlashing = flashStatus.status === "flashing" || flashStatus.status === "syncing" || flashStatus.status === "connecting";
+  const isFlashing =
+    flashStatus.status === "flashing" ||
+    flashStatus.status === "syncing" ||
+    flashStatus.status === "connecting";
+  const isError = flashStatus.status === "error";
+  const showProgress = flashStatus.status !== "idle";
+
+  // Theme tokens
+  const t = isDark
+    ? {
+        panel: "bg-[#0b0b0c] border-white/10 text-white",
+        label: "text-neutral-400",
+        card: "bg-[#151516] border-white/10",
+        cardHover: "hover:bg-[#1d1d1f] hover:border-white/20",
+        cardActive: "bg-[#1f2a24] border-emerald-400/60",
+        sub: "text-neutral-400",
+        ghost: "text-neutral-300 hover:bg-white/8",
+        danger: "text-rose-300 hover:bg-rose-500/10",
+        trigger: "bg-[#121212] border-white/12 text-neutral-200 hover:bg-[#1c1c1c]",
+        triggerOn: "bg-[#0f1f18] border-emerald-400/40 text-emerald-100 hover:bg-[#13291f]",
+      }
+    : {
+        panel: "bg-[#fffaf3] border-[#cfbea9] text-[#2d1d14]",
+        label: "text-[#8a6f5a]",
+        card: "bg-[#f6eee2] border-[#dccdb8]",
+        cardHover: "hover:bg-[#efe4d3] hover:border-[#bfa88d]",
+        cardActive: "bg-[#e3f3e8] border-emerald-600/60",
+        sub: "text-[#7a6452]",
+        ghost: "text-[#5d4636] hover:bg-[#2d1d14]/8",
+        danger: "text-rose-700 hover:bg-rose-500/10",
+        trigger: "bg-[#f3ede4] border-[#cfbea9] text-[#2d1d14] hover:bg-[#eae1d5]",
+        triggerOn: "bg-[#e2f2e8] border-emerald-600/40 text-emerald-900 hover:bg-[#d5ebdd]",
+      };
+
+  const primaryLabel = isFlashing
+    ? `Uploading… ${flashStatus.progress}%`
+    : isConnected
+    ? "Upload to board"
+    : "Connect board";
+
+  const primaryAction = isConnected ? handleUpload : handleConnectPort;
 
   return (
     <div className="relative inline-flex items-center" ref={menuRef}>
-      {/* Board & Port Pill Button */}
+      {/* ── Trigger ── */}
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        aria-label="Hardware Board & Port Selector"
+        onClick={() => setIsOpen((o) => !o)}
+        aria-label="Hardware board and port"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        title={activeLabel}
+        title={`${boardTitle} (${portLabel})`}
         style={{ paddingLeft: 10, paddingRight: 10 }}
-        className={`h-7 rounded-[4px] border flex items-center gap-2 text-xs font-semibold cursor-pointer transition select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-          isDark
-            ? isConnected
-              ? "bg-[#161616] border-white/20 text-white hover:bg-[#222222]"
-              : "bg-[#121212] border-white/10 text-neutral-300 hover:bg-[#1c1c1c] hover:text-white"
-            : isConnected
-            ? "bg-[#e2ede6] border-emerald-600/40 text-emerald-900 hover:bg-[#d5e7dc]"
-            : "bg-[#f3ede4] border-[#cfbea9] text-[#2d1d14] hover:bg-[#eae1d5]"
+        className={`h-7 rounded-full border flex items-center gap-2 text-xs font-semibold cursor-pointer transition select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+          isConnected ? t.triggerOn : t.trigger
         }`}
       >
-        <span className="flex items-center gap-1.5">
+        <span className="relative flex w-2 h-2">
+          {isConnected && (
+            <span className="absolute inline-flex w-full h-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+          )}
           <span
-            className={`w-1.5 h-1.5 rounded-[2px] ${
-              isConnected
-                ? isDark ? "bg-white" : "bg-emerald-600"
-                : isDark ? "bg-neutral-500" : "bg-amber-600"
+            className={`relative inline-flex w-2 h-2 rounded-full ${
+              isConnected ? "bg-emerald-500" : isDark ? "bg-neutral-500" : "bg-amber-500"
             }`}
           />
-          <span className="truncate max-w-[170px]">{activeLabel}</span>
         </span>
+        <span className="truncate max-w-[150px]">{boardTitle}</span>
         <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? "rotate-180" : ""}`} />
       </button>
 
-      {/* Flashing Progress Bar Indicator */}
       {isFlashing && (
-        <div className="absolute -bottom-1 left-0 right-0 h-0.5 bg-neutral-800 overflow-hidden rounded-[2px]">
+        <div className="absolute -bottom-1 left-2 right-2 h-0.5 bg-neutral-800/60 overflow-hidden rounded-full">
           <div
-            className={`h-full transition-all duration-200 ${isDark ? "bg-white" : "bg-emerald-500"}`}
+            className="h-full bg-emerald-500 transition-all duration-200"
             style={{ width: `${flashStatus.progress}%` }}
           />
         </div>
       )}
 
-      {/* Dropdown Menu */}
+      {/* ── Popover ── */}
       {isOpen && (
         <div
           role="dialog"
-          aria-label="Hardware microcontroller and target board"
-          className={`absolute left-0 top-full w-[360px] max-h-[calc(100vh-80px)] overflow-y-auto rounded-xl shadow-2xl z-50 text-xs border ${
-            isDark
-              ? "bg-[#0a0a0a] border-white/12 text-white"
-              : "bg-[#faf6f0] border-[#cfbea9] text-[#2d1d14]"
-          }`}
+          aria-label="Hardware board and port"
+          className={`absolute left-0 top-full w-[340px] max-h-[calc(100vh-80px)] overflow-y-auto rounded-2xl border z-50 text-xs ${t.panel}`}
           style={{
-            padding: 20,
+            padding: 14,
             marginTop: 8,
             boxShadow: isDark
-              ? "0 20px 50px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.08)"
-              : "0 20px 40px rgba(45, 29, 20, 0.18), 0 0 0 1px rgba(207, 190, 169, 0.6)",
+              ? "0 24px 60px rgba(0,0,0,0.9)"
+              : "0 24px 50px rgba(45,29,20,0.22)",
           }}
         >
-          <div className="flex flex-col" style={{ gap: 16 }}>
-            {/* Header: Centered Label & Status Badge */}
-            <div data-tour="hw-status" className="flex flex-col items-center text-center gap-1.5">
-              <div
-                className={`text-[11px] font-bold tracking-[0.14em] uppercase ${
-                  isDark ? "text-neutral-300" : "text-[#725743]"
-                }`}
-              >
-                Hardware Microcontroller
-              </div>
-              <div
-                style={{ padding: "3px 10px" }}
-                className={`inline-flex items-center gap-1.5 rounded-[4px] text-[10px] font-semibold tracking-wide border ${
-                  isConnected
-                    ? isDark
-                      ? "bg-emerald-950/40 text-emerald-300 border-emerald-800/40"
-                      : "bg-emerald-50 text-emerald-800 border-emerald-300/60"
-                    : isDark
-                    ? "bg-neutral-900 text-neutral-300 border-neutral-700"
-                    : "bg-[#efe7dc] text-[#7a6452] border-[#dfd3c3]"
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-[2px] ${
-                    isConnected
-                      ? isDark
-                        ? "bg-emerald-400"
-                        : "bg-emerald-600"
-                      : isDark
-                      ? "bg-neutral-500"
-                      : "bg-[#9a8471]"
-                  }`}
-                />
-                <span>{isConnected ? "online / connected" : "virtual / offline"}</span>
-              </div>
-            </div>
-
-            {/* Active Device Card - Clear Inset Margin & Spacing */}
+          <div className="flex flex-col" style={{ gap: 12 }}>
+            {/* Hero: what's connected, at a glance */}
             <div
               data-tour="hw-status"
-              style={{ padding: 14, gap: 4 }}
-              className={`rounded-lg border flex flex-col ${
-                isDark
-                  ? "bg-[#141414] border-white/10"
-                  : "bg-[#f2e9dc] border-[#cfbea9]/80"
-              }`}
+              className="relative overflow-hidden rounded-xl text-white"
+              style={{
+                padding: 16,
+                background: isConnected
+                  ? "linear-gradient(135deg, #064e3b 0%, #047857 55%, #10b981 130%)"
+                  : "linear-gradient(135deg, #1c1917 0%, #292524 60%, #44403c 130%)",
+              }}
             >
-              <div className="font-bold text-sm tracking-tight text-inherit">
-                {getDisplayBoardTitle(board)}
+              <div className="flex items-center justify-between">
+                <span
+                  className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em]"
+                  style={{ opacity: 0.9 }}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isConnected ? "bg-emerald-300 animate-pulse" : "bg-amber-400"
+                    }`}
+                  />
+                  {isConnected ? "Connected" : "Not connected"}
+                </span>
+                <Usb className="w-4 h-4" style={{ opacity: 0.7 }} />
               </div>
-              <div className={`text-xs ${isDark ? "text-neutral-300" : "text-[#785c47]"}`}>
-                MCU: {board?.mcu || "ATmega328P @ 16MHz"}
+              <div className="text-lg font-extrabold tracking-tight" style={{ marginTop: 10 }}>
+                {boardTitle}
               </div>
-              <div style={{ marginTop: 2 }} className={`text-[11px] font-mono ${isDark ? "text-neutral-400" : "text-[#7a6452]"}`}>
-                Port: {board?.portLabel || "COM3"} · Baud: {board?.baudRate || 115200}
+              <div className="font-mono text-[11px]" style={{ marginTop: 2, opacity: 0.8 }}>
+                {mcu} · {portLabel} · {baud}
               </div>
             </div>
 
-            {/* Flash Status Bar if active */}
-            {flashStatus.status !== "idle" && (
+            {/* Flash progress / result */}
+            {showProgress && (
               <div
-                style={{ padding: 12 }}
-                className={`rounded-lg border ${
-                  flashStatus.status === "error"
+                className={`rounded-xl border ${
+                  isError
                     ? isDark
-                      ? "bg-[#181818] border-white/15 text-neutral-200"
-                      : "bg-rose-50 border border-rose-200 text-rose-800"
+                      ? "bg-rose-950/40 border-rose-500/30 text-rose-200"
+                      : "bg-rose-50 border-rose-200 text-rose-800"
                     : isDark
-                    ? "bg-[#181818] border-white/15 text-white"
-                    : "bg-emerald-50 border border-emerald-200 text-emerald-800"
+                    ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-200"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-800"
                 }`}
+                style={{ padding: 12 }}
               >
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{flashStatus.message}</span>
-                  <span className="font-mono text-[11px]">{flashStatus.progress}%</span>
+                <div className="flex items-start justify-between gap-2 font-semibold">
+                  <span className="min-w-0 break-words leading-snug">{flashStatus.message}</span>
+                  <span className="font-mono text-[11px] shrink-0 tabular-nums">{flashStatus.progress}%</span>
                 </div>
-                <div className="w-full h-1.5 bg-black/40 rounded-[2px] overflow-hidden" style={{ marginTop: 8 }}>
+                <div
+                  className={`w-full h-1.5 rounded-full overflow-hidden ${
+                    isDark ? "bg-black/40" : "bg-white/70"
+                  }`}
+                  style={{ marginTop: 8 }}
+                >
                   <div
-                    className={`h-full transition-all duration-200 ${
-                      isDark ? "bg-white" : flashStatus.status === "error" ? "bg-rose-500" : "bg-emerald-500"
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      isError ? "bg-rose-500" : "bg-emerald-500"
                     }`}
                     style={{ width: `${flashStatus.progress}%` }}
                   />
@@ -277,112 +286,80 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
               </div>
             )}
 
-            {/* Action Buttons: Strictly NOT Pill Shaped (rounded-md), Clean Gap */}
-            <div className="flex flex-col" style={{ gap: 10 }}>
+            {/* One primary action */}
+            <div className="flex flex-col" style={{ gap: 6 }}>
               <button
                 type="button"
-                data-tour="hw-connect"
-                onClick={handleConnectPort}
-                disabled={!isSupported}
-                style={{ padding: "10px 12px 10px 14px" }}
-                className={`w-full rounded-md flex items-center justify-between transition cursor-pointer text-xs font-semibold border disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-                  isDark
-                    ? "bg-[#161616] hover:bg-[#202020] text-neutral-200 border-white/10"
-                    : "bg-[#eee5d8] hover:bg-[#e4dacd] text-[#2d1d14] border-[#cfbea9]"
+                data-tour={isConnected ? "hw-upload" : "hw-connect"}
+                onClick={primaryAction}
+                disabled={!isSupported || isFlashing}
+                style={{ height: 44 }}
+                className={`w-full rounded-xl flex items-center justify-center gap-2 text-sm font-bold transition cursor-pointer shadow-lg disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                  isConnected
+                    ? "bg-emerald-500 hover:bg-emerald-400 text-white"
+                    : isDark
+                    ? "bg-white hover:bg-neutral-200 text-black"
+                    : "bg-[#2d1d14] hover:bg-[#432616] text-[#fffaf3]"
                 }`}
               >
-                <span>{isConnected ? "Change Serial Port (Web Serial)..." : "Connect Board (Web Serial)..."}</span>
-                <span
-                  style={{ padding: "1px 6px" }}
-                  className={`text-[10px] font-mono rounded-[3px] border ${
-                    isDark ? "text-neutral-300 border-white/20" : "text-[#725743] border-[#cfbea9]"
-                  }`}
-                >
-                  UART
-                </span>
+                {isConnected ? <Upload className="w-4 h-4" /> : <Usb className="w-4 h-4" />}
+                {primaryLabel}
               </button>
 
               {isConnected && (
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  style={{ padding: "8px 12px 8px 14px" }}
-                  className={`w-full rounded-md text-left transition cursor-pointer text-xs font-semibold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-                    isDark
-                      ? "bg-[#1a1414] hover:bg-[#261818] text-neutral-300 border-neutral-800"
-                      : "bg-[#fbeeee] hover:bg-[#f5dddd] text-rose-700 border-rose-200"
-                  }`}
-                >
-                  Disconnect Hardware Board
-                </button>
+                <div className="flex items-center justify-center" style={{ gap: 4 }}>
+                  <button
+                    type="button"
+                    data-tour="hw-connect"
+                    onClick={handleConnectPort}
+                    disabled={!isSupported || isFlashing}
+                    style={{ padding: "5px 10px" }}
+                    className={`rounded-md flex items-center gap-1.5 font-semibold transition cursor-pointer disabled:opacity-50 ${t.ghost}`}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Change port
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDisconnect}
+                    disabled={isFlashing}
+                    style={{ padding: "5px 10px" }}
+                    className={`rounded-md flex items-center gap-1.5 font-semibold transition cursor-pointer disabled:opacity-50 ${t.danger}`}
+                  >
+                    <Unplug className="w-3 h-3" />
+                    Disconnect
+                  </button>
+                </div>
               )}
 
-              <div data-tour="hw-upload" className="flex flex-col items-center w-full" style={{ gap: 4 }}>
-                <button
-                  type="button"
-                  disabled={!isSupported || isFlashing}
-                  onClick={() => {
-                    setIsOpen(false);
-                    if (onFlashCode) {
-                      onFlashCode();
-                    } else {
-                      window.dispatchEvent(new CustomEvent("astronia:flash-hardware"));
-                    }
-                  }}
-                  style={{ paddingTop: 0, paddingBottom: 0 }}
-                  className={`w-[200px] h-[28px] rounded-md flex items-center justify-center font-bold text-[11px] tracking-wide cursor-pointer transition shadow-xs border disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-                    isDark
-                      ? "bg-white text-black hover:bg-neutral-200 border-white"
-                      : "bg-[#2d1d14] text-[#faf6f0] hover:bg-[#432616] border-[#2d1d14]"
+              {!isSupported && (
+                <div
+                  className={`flex items-start gap-2 rounded-lg text-[11px] leading-snug ${
+                    isDark ? "bg-amber-500/10 text-amber-300" : "bg-amber-100 text-amber-800"
                   }`}
+                  style={{ padding: 10 }}
                 >
-                  Upload Directly to Hardware
-                </button>
-                {!isSupported ? (
-                  <p
-                    style={{ margin: 0 }}
-                    className={`text-[10.5px] text-center leading-snug ${
-                      isDark ? "text-amber-300/90" : "text-amber-800"
-                    }`}
-                  >
-                    {unsupportedReason || "Physical USB flashing requires Chromium over HTTPS or localhost."}
-                  </p>
-                ) : !isConnected ? (
-                  <p
-                    style={{ margin: 0 }}
-                    className={`text-[10.5px] text-center leading-snug ${
-                      isDark ? "text-neutral-400" : "text-[#7a6452]"
-                    }`}
-                  >
-                    Not connected — click to select COM port &amp; connect
-                  </p>
-                ) : null}
-              </div>
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ marginTop: 1 }} />
+                  <span>
+                    {unsupportedReason || "USB upload needs a Chromium browser over HTTPS or localhost."}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Subtle Divider */}
-            <div className={`w-full h-px ${isDark ? "bg-white/10" : "bg-[#cfbea9]/60"}`} />
-
-            {/* Target Architecture Section: Centered Header & Spaced Board Cards */}
-            <div data-tour="hw-architecture" className="flex flex-col" style={{ gap: 12 }}>
-              <div className="text-center">
-                <span
-                  className={`text-[11px] font-bold tracking-[0.12em] uppercase ${
-                    isDark ? "text-neutral-300" : "text-[#725743]"
-                  }`}
-                >
-                  Select Target Board Architecture
-                </span>
+            {/* Board picker */}
+            <div data-tour="hw-architecture" className="flex flex-col" style={{ gap: 8 }}>
+              <div className={`text-[10px] font-bold uppercase tracking-[0.14em] ${t.label}`}>
+                Target board
               </div>
-
               <div
                 role="listbox"
-                aria-label="Target board architecture"
-                className="max-h-52 overflow-y-auto overscroll-contain custom-scrollbar flex flex-col"
-                style={{ gap: 8, paddingRight: 4 }}
+                aria-label="Target board"
+                className="grid grid-cols-2 max-h-44 overflow-y-auto overscroll-contain custom-scrollbar"
+                style={{ gap: 6, paddingRight: 2 }}
               >
                 {PRESET_BOARDS.map((p) => {
-                  const isCurrent = (board?.model || "Astronics Alpha") === p.model;
+                  const isCurrent = activeModel === p.model;
                   return (
                     <button
                       key={p.model}
@@ -390,58 +367,29 @@ export const HardwarePortSelector: React.FC<HardwarePortSelectorProps> = ({
                       role="option"
                       aria-selected={isCurrent}
                       onClick={() => handleSelectPreset(p)}
-                      style={{ padding: "10px 12px 10px 14px", flexShrink: 0 }}
-                      className={`w-full rounded-md text-left transition cursor-pointer flex items-center justify-between border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-                        isCurrent
-                          ? isDark
-                            ? "bg-[#222222] text-white font-semibold border-white/30"
-                            : "bg-[#e8decb] text-[#2d1d14] font-semibold border-[#a4886e]"
-                          : isDark
-                          ? "bg-[#121212] hover:bg-[#1b1b1b] text-neutral-300 border-white/6"
-                          : "bg-[#f5efe5] hover:bg-[#ebe1d2] text-[#2d1d14] border-[#dfd2bf]"
+                      style={{ padding: "8px 10px" }}
+                      className={`relative rounded-lg border text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+                        isCurrent ? t.cardActive : `${t.card} ${t.cardHover}`
                       }`}
                     >
-                      <div className="flex flex-col" style={{ gap: 2 }}>
-                        <div className="text-xs font-semibold">{p.model}</div>
-                        <div
-                          className={`text-[10.5px] ${
-                            isDark ? "text-neutral-300" : "text-[#7a6452]"
-                          }`}
-                        >
-                          {p.mcu}
-                        </div>
+                      <div className="text-[11.5px] font-semibold leading-tight pr-4">
+                        {p.model.replace(/^Arduino |^Raspberry Pi |^Astronics /, "")}
+                      </div>
+                      <div className={`text-[10px] ${t.sub}`} style={{ marginTop: 2 }}>
+                        {p.company}
                       </div>
                       {isCurrent && (
-                        <span
-                          style={{ padding: "2px 8px" }}
-                          className={`inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider rounded-[4px] border flex-shrink-0 ${
-                            isDark
-                              ? "bg-white/15 text-white border-white/30"
-                              : "bg-[#2d1d14]/10 text-[#2d1d14] border-[#2d1d14]/25"
-                          }`}
-                        >
-                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                          Active
-                        </span>
+                        <Check
+                          className="absolute w-3.5 h-3.5 text-emerald-500"
+                          strokeWidth={3}
+                          style={{ top: 8, right: 8 }}
+                        />
                       )}
                     </button>
                   );
                 })}
               </div>
             </div>
-
-            {!isSupported && (
-              <div
-                style={{ paddingTop: 8 }}
-                className={`border-t text-[10.5px] text-center ${
-                  isDark
-                    ? "border-white/10 text-neutral-400"
-                    : "border-[#cfbea9]/60 text-amber-700"
-                }`}
-              >
-                {unsupportedReason || "Web Serial requires a Chromium browser over HTTPS or localhost."}
-              </div>
-            )}
           </div>
         </div>
       )}

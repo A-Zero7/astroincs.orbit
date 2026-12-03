@@ -236,7 +236,7 @@ function getCurvedWireSplinePath(points: WirePoint[], cornerRadius = 10): string
   return path;
 }
 
-export default function CircuitCanvas({
+const CircuitCanvas = React.memo(function CircuitCanvas({
   components,
   connections,
   zoom,
@@ -749,16 +749,18 @@ export default function CircuitCanvas({
     }
   }, [centerTrigger, centerCanvasAt]);
 
-  // Initial center on mount (only once)
-  const hasMountedCenterRef = useRef(false);
+  // Initial & responsive centering while empty so placed boards always land in view
   useEffect(() => {
-    if (!hasMountedCenterRef.current) {
-      hasMountedCenterRef.current = true;
-      const timer = setTimeout(() => {
-        centerCanvasAt();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    centerCanvasAt();
+    const ro = new ResizeObserver(() => {
+      if (componentsRef.current.length === 0) {
+        centerCanvasAt(CANVAS_CENTER_X, CANVAS_CENTER_Y);
+      }
+    });
+    ro.observe(canvas);
+    return () => ro.disconnect();
   }, [centerCanvasAt]);
 
   // Recenter ONLY when workspace transitions to empty (components change from > 0 to 0)
@@ -926,6 +928,13 @@ export default function CircuitCanvas({
       return;
     }
 
+    // Skip expensive getBoundingClientRect() layout reads on idle mouse hover
+    if (!selectedPin) {
+      if (alignGuides) setAlignGuides(null);
+      if (liveCursorPos) setLiveCursorPos(null);
+      return;
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const canvasRect = canvas.getBoundingClientRect();
@@ -938,25 +947,20 @@ export default function CircuitCanvas({
 
     // Alignment guide snapping — snap to straight H/V when close to anchor
     const ALIGN_SNAP_PX = 8;
-    if (selectedPin) {
-      const startKey = getPinKey(selectedPin.componentId, selectedPin.pinId);
-      const anchor = inProgressWaypoints.length > 0
-        ? inProgressWaypoints[inProgressWaypoints.length - 1]
-        : pinPositions[startKey];
-      if (anchor) {
-        const snapH = Math.abs(canvasY - anchor.y) < ALIGN_SNAP_PX;
-        const snapV = Math.abs(canvasX - anchor.x) < ALIGN_SNAP_PX;
-        if (snapH) canvasY = anchor.y;
-        if (snapV) canvasX = anchor.x;
-        setAlignGuides(snapH || snapV ? { h: snapH, v: snapV, anchorX: anchor.x, anchorY: anchor.y } : null);
-      } else {
-        setAlignGuides(null);
-      }
-      setLiveCursorPos({ x: canvasX, y: canvasY });
+    const startKey = getPinKey(selectedPin.componentId, selectedPin.pinId);
+    const anchor = inProgressWaypoints.length > 0
+      ? inProgressWaypoints[inProgressWaypoints.length - 1]
+      : pinPositions[startKey];
+    if (anchor) {
+      const snapH = Math.abs(canvasY - anchor.y) < ALIGN_SNAP_PX;
+      const snapV = Math.abs(canvasX - anchor.x) < ALIGN_SNAP_PX;
+      if (snapH) canvasY = anchor.y;
+      if (snapV) canvasX = anchor.x;
+      setAlignGuides(snapH || snapV ? { h: snapH, v: snapV, anchorX: anchor.x, anchorY: anchor.y } : null);
     } else {
-      if (alignGuides) setAlignGuides(null);
-      if (liveCursorPos) setLiveCursorPos(null);
+      setAlignGuides(null);
     }
+    setLiveCursorPos({ x: canvasX, y: canvasY });
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent) => {
@@ -1409,49 +1413,10 @@ export default function CircuitCanvas({
           zIndex: 5,
         }}
       >
-        {/* Infinite Transformed Canvas Viewport */}
-        <div
-          ref={viewportRef}
-          className="orbit-canvas-viewport"
-          style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomFactor})`,
-          transformOrigin: "0 0",
-          width: "100%",
-          height: "100%",
-          position: "absolute",
-          top: 0,
-          left: 0,
-        }}
-      >
-        {/* =========================================================
-            INVISIBLE CANVAS CENTER POINT ANCHOR
-        ========================================================= */}
-        <div
-          id="orbit-canvas-center-point"
-          style={{
-            position: "absolute",
-            left: `${CANVAS_CENTER_X}px`,
-            top: `${CANVAS_CENTER_Y}px`,
-            width: "1px",
-            height: "1px",
-            visibility: "hidden",
-            pointerEvents: "none",
-            opacity: 0,
-          }}
-          aria-hidden="true"
-        />
-        {/* =========================================================
-            EMPTY WORKSPACE HERO POPUP / ONBOARDING (Crisp Code-Based Vector UI)
-        ========================================================= */}
+        {/* Empty Workspace Card — Always centered inside the active Canvas viewport */}
         {components.length === 0 && (
           <div
             className="orbit-empty-canvas-state"
-            style={{
-              position: "absolute",
-              left: `${CANVAS_CENTER_X}px`,
-              top: `${CANVAS_CENTER_Y}px`,
-              transform: "translate(-50%, -50%)",
-            }}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
           >
@@ -1464,31 +1429,27 @@ export default function CircuitCanvas({
                 xmlns="http://www.w3.org/2000/svg"
                 style={{ shapeRendering: "geometricPrecision" }}
               >
-                {/* Outer Hexagon */}
-                <path
-                  d="M 24 5 L 41 14.8 V 33.2 L 24 43 L 7 33.2 V 14.8 Z"
-                  stroke="var(--card-accent, #52d689)"
-                  strokeWidth="2.4"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {/* Top 2 parallel notch traces */}
-                <line x1="21" y1="5.5" x2="21" y2="12" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="27" y1="5.5" x2="27" y2="12" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Bottom 2 parallel notch traces */}
-                <line x1="21" y1="36" x2="21" y2="42.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="27" y1="36" x2="27" y2="42.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Left side 3 horizontal pin traces */}
-                <line x1="7" y1="20" x2="14" y2="20" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="7" y1="24" x2="15.5" y2="24" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="7" y1="28" x2="14" y2="28" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Right side 3 horizontal pin traces */}
-                <line x1="34" y1="20" x2="41" y2="20" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="32.5" y1="24" x2="41" y2="24" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="34" y1="28" x2="41" y2="28" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Center target circle and solid dot */}
-                <circle cx="24" cy="24" r="5.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" />
-                <circle cx="24" cy="24" r="2" fill="var(--card-accent, #52d689)" />
+                <g transform="rotate(90 24 24)">
+                  <path
+                    d="M 24 5 L 41 14.8 V 33.2 L 24 43 L 7 33.2 V 14.8 Z"
+                    stroke="var(--card-accent, #52d689)"
+                    strokeWidth="2.4"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  <line x1="21" y1="5.5" x2="21" y2="12" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="27" y1="5.5" x2="27" y2="12" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="21" y1="36" x2="21" y2="42.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="27" y1="36" x2="27" y2="42.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="7" y1="20" x2="14" y2="20" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="7" y1="24" x2="15.5" y2="24" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="7" y1="28" x2="14" y2="28" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="34" y1="20" x2="41" y2="20" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="32.5" y1="24" x2="41" y2="24" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <line x1="34" y1="28" x2="41" y2="28" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" strokeLinecap="round" />
+                  <circle cx="24" cy="24" r="5.5" stroke="var(--card-accent, #52d689)" strokeWidth="2.2" />
+                  <circle cx="24" cy="24" r="2" fill="var(--card-accent, #52d689)" />
+                </g>
               </svg>
             </div>
             <h3 className="orbit-empty-title">Workspace is Empty</h3>
@@ -1518,6 +1479,39 @@ export default function CircuitCanvas({
           </div>
         )}
 
+        {/* Infinite Transformed Canvas Viewport */}
+        <div
+          ref={viewportRef}
+          className="orbit-canvas-viewport"
+          style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomFactor})`,
+          transformOrigin: "0 0",
+          willChange: "transform",
+          width: "100%",
+          height: "100%",
+          position: "absolute",
+          top: 0,
+          left: 0,
+        }}
+      >
+        {/* =========================================================
+            INVISIBLE CANVAS CENTER POINT ANCHOR
+        ========================================================= */}
+        <div
+          id="orbit-canvas-center-point"
+          style={{
+            position: "absolute",
+            left: `${CANVAS_CENTER_X}px`,
+            top: `${CANVAS_CENTER_Y}px`,
+            width: "1px",
+            height: "1px",
+            visibility: "hidden",
+            pointerEvents: "none",
+            opacity: 0,
+          }}
+          aria-hidden="true"
+        />
+
         {/* =========================================================
             RENDER CIRCUIT COMPONENTS & ASTRONIA BOARD
         ========================================================= */}
@@ -1540,14 +1534,8 @@ export default function CircuitCanvas({
                   width: "420px",
                   height: "366px",
                   position: "absolute",
-                  zIndex: draggingId === component.id ? 12 : 5,
+                  zIndex: draggingId === component.id ? 12 : isSelected ? 7 : 5,
                   pointerEvents: "none",
-                  filter: draggingId === component.id
-                    ? "none"
-                    : isSelected
-                      ? "drop-shadow(0 10px 24px rgba(0, 0, 0, 0.65))"
-                      : "drop-shadow(0 4px 10px rgba(0, 0, 0, 0.38))",
-                  transition: draggingId === component.id ? "none" : "filter 0.15s ease",
                 }}
                 onPointerDown={(e) => handlePointerDownComponent(e, component)}
                 onClick={(e) => {
@@ -1598,17 +1586,11 @@ export default function CircuitCanvas({
                 top: component.y,
                 transform: `rotate(${component.rotation}deg)`,
                 position: "absolute",
-                zIndex: draggingId === component.id ? 12 : component.type === "breadboard" ? 4 : 6,
+                zIndex: draggingId === component.id ? 12 : isSelected ? 8 : component.type === "breadboard" ? 4 : 6,
                 background: "transparent",
                 border: "none",
                 pointerEvents: "none",
-                filter: draggingId === component.id
-                  ? "none"
-                  : isSelected
-                    ? "drop-shadow(0 8px 18px rgba(0, 0, 0, 0.55))"
-                    : "drop-shadow(0 3px 8px rgba(0, 0, 0, 0.32))",
                 padding: 0,
-                transition: draggingId === component.id ? "none" : "filter 0.15s ease",
               }}
               onPointerDown={(event) => handlePointerDownComponent(event, component)}
               onClick={(event) => {
@@ -2248,4 +2230,6 @@ export default function CircuitCanvas({
       )}
     </div>
   );
-}
+});
+
+export default CircuitCanvas;

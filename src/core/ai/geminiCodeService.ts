@@ -18,6 +18,8 @@ export interface CodeFixParams {
   code: string;
   diagnostics: CompilationDiagnostic[];
   circuitContext?: string[] | undefined;
+  userNotes?: string | undefined;
+  allowAuditWhenClean?: boolean | undefined;
   apiKey?: string | undefined;
   onChunk?: ((partialText: string) => void) | undefined;
   signal?: AbortSignal | undefined;
@@ -35,6 +37,11 @@ export interface ChatReplyParams {
 export interface CodeFixResult {
   fixedCode: string;
   explanation: string;
+  unchanged?: boolean;
+}
+
+function normalizeCodeForComparison(code: string): string {
+  return code.replace(/\r\n/g, "\n").trim();
 }
 
 function createAbortError(message = "Generation cancelled."): Error {
@@ -115,7 +122,6 @@ export function formatGeminiErrorMessage(err: unknown): string {
 interface StreamAttemptOptions {
   contents: string;
   systemInstruction: string;
-  temperature: number;
   onChunk?: ((partialText: string) => void) | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -179,6 +185,81 @@ export class GeminiCodeService {
     }, GEMINI_MODEL_CONFIG.firstTokenTimeoutMs);
 
     try {
+      const interactionsApi = (ai as unknown as {
+        interactions?: {
+          create?: (
+            params: Record<string, unknown>,
+            requestOptions?: { signal?: AbortSignal }
+          ) => Promise<AsyncIterable<{
+            event_type?: string;
+            delta?: { type?: string; text?: string };
+          }>>;
+        };
+      }).interactions;
+
+      if (typeof interactionsApi?.create === "function") {
+        const stream = await interactionsApi.create(
+          {
+            model,
+            input: options.contents,
+            system_instruction: options.systemInstruction,
+            stream: true,
+            store: false,
+            generation_config: {
+              max_output_tokens: GEMINI_MODEL_CONFIG.maxOutputTokens,
+              thinking_level: "medium",
+            },
+          },
+          { signal: attemptController.signal }
+        );
+
+        let accumulated = "";
+        for await (const event of stream) {
+          if (options.signal?.aborted) {
+            throw createAbortError();
+          }
+          if (attemptController.signal.aborted) {
+            break;
+          }
+          if (!gotFirstChunk) {
+            gotFirstChunk = true;
+            if (firstTokenTimer !== null) {
+              clearTimeout(firstTokenTimer);
+              firstTokenTimer = null;
+            }
+          }
+          armIdleWatchdog();
+          const piece =
+            event?.event_type === "step.delta" &&
+            event?.delta?.type === "text" &&
+            typeof event.delta.text === "string"
+              ? event.delta.text
+              : "";
+          if (piece.length > 0) {
+            accumulated += piece;
+            options.onChunk?.(accumulated);
+          }
+        }
+
+        if (options.signal?.aborted) {
+          throw createAbortError();
+        }
+        if (timeoutReason === "first_token") {
+          throw new Error(
+            `Gemini model ${model} timed out after ${Math.round(GEMINI_MODEL_CONFIG.firstTokenTimeoutMs / 1000)}s waiting for first token.`
+          );
+        }
+        if (timeoutReason === "idle") {
+          throw new Error(
+            `Gemini model ${model} stream stalled for ${Math.round(GEMINI_MODEL_CONFIG.idleChunkTimeoutMs / 1000)}s without chunks.`
+          );
+        }
+        if (accumulated.trim().length > 0) {
+          return accumulated.trim();
+        }
+        throw new Error(`Gemini model ${model} returned an empty response.`);
+      }
+
       const modelsApi = ai.models as unknown as {
         generateContentStream?: (params: Record<string, unknown>) => Promise<AsyncIterable<{ text?: string }>>;
         generateContent?: (params: Record<string, unknown>) => Promise<{ text?: string }>;
@@ -186,7 +267,6 @@ export class GeminiCodeService {
 
       const config = {
         systemInstruction: options.systemInstruction,
-        temperature: options.temperature,
         maxOutputTokens: GEMINI_MODEL_CONFIG.maxOutputTokens,
         abortSignal: attemptController.signal,
       };
@@ -207,7 +287,6 @@ export class GeminiCodeService {
               contents: options.contents,
               config: {
                 systemInstruction: options.systemInstruction,
-                temperature: options.temperature,
                 abortSignal: attemptController.signal,
               },
             });
@@ -388,16 +467,46 @@ export class GeminiCodeService {
   }
 
   /**
+   * Extracts all non-empty fenced code blocks from a model response.
+   */
+  public extractAllCodeBlocks(raw: string): string[] {
+    if (!raw) return [];
+    const fenceRegex = /```(?:cpp|arduino|c\+\+|c)?\s*([\s\S]*?)```/gi;
+    const matches: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = fenceRegex.exec(raw)) !== null) {
+      if (match[1] && match[1].trim().length > 0) {
+        matches.push(match[1].trim());
+      }
+    }
+    return matches;
+  }
+
+  /**
    * Extracts clean C++ code from model response that may contain markdown fences.
+   * When multiple code blocks appear (e.g. explanation snippets + repaired sketch),
+   * prefers the last non-empty block.
    */
   public extractCodeBlock(raw: string): string {
     if (!raw) return "";
-
-    const fenceMatch = /```(?:cpp|arduino|c\+\+|c)?\s*([\s\S]*?)```/i.exec(raw);
-    if (fenceMatch && fenceMatch[1]) {
-      return fenceMatch[1].trim();
+    const matches = this.extractAllCodeBlocks(raw);
+    if (matches.length > 0) {
+      return matches[matches.length - 1]!;
     }
+    return raw.trim();
+  }
 
+  private extractPreferredChangedBlock(raw: string, originalCode: string): string {
+    const blocks = this.extractAllCodeBlocks(raw);
+    if (blocks.length > 0) {
+      const normalizedOrig = normalizeCodeForComparison(originalCode);
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        if (normalizeCodeForComparison(blocks[i]!) !== normalizedOrig) {
+          return blocks[i]!;
+        }
+      }
+      return blocks[blocks.length - 1]!;
+    }
     return raw.trim();
   }
 
@@ -438,7 +547,6 @@ Requirements:
       contents: userPrompt,
       systemInstruction:
         "You are an expert embedded systems firmware engineer for the Astronics Alpha microcontroller board (ATmega328P @ 16.0MHz). Write clean, compilable, idiomatic Arduino C++ code matching the requested hardware. Output only the code block without conversational filler.",
-      temperature: 0.2,
       onChunk: params.onChunk,
       signal: params.signal,
     });
@@ -451,14 +559,17 @@ Requirements:
   }
 
   /**
-   * Streams repairs and corrections for compilation errors in an Arduino C++ sketch.
+   * Streams repairs and corrections for compilation errors, wiring mismatches, or
+   * runtime logic issues in an Arduino C++ sketch.
    */
   public async fixCompilationErrors(params: CodeFixParams): Promise<CodeFixResult> {
     if (params.signal?.aborted) {
       throw createAbortError();
     }
 
-    if (!params.diagnostics || params.diagnostics.length === 0) {
+    const hasDiagnostics = Boolean(params.diagnostics && params.diagnostics.length > 0);
+    const trimmedNotes = params.userNotes?.trim() || "";
+    if (!hasDiagnostics && !params.allowAuditWhenClean && !trimmedNotes) {
       return {
         fixedCode: params.code,
         explanation: "No compilation errors provided to fix.",
@@ -474,53 +585,113 @@ Requirements:
 
     const ai = new GoogleGenAI({ apiKey: key });
 
-    const errorsSummary = params.diagnostics
-      .map((d) => `- Line ${d.line}, Column ${d.column}: [${d.severity.toUpperCase()}] ${d.message}`)
-      .join("\n");
+    const errorsSummary = hasDiagnostics
+      ? params.diagnostics
+          .map((d) => `- Line ${d.line}, Column ${d.column}: [${d.severity.toUpperCase()}] ${d.message}`)
+          .join("\n")
+      : "- No local syntax errors reported; inspect carefully for logic bugs, missing setup/libraries, or hardware pin mismatches.";
 
-    const userPrompt = `The following Arduino sketch for Astronics Alpha (ATmega328P @ 16MHz) failed compiler validation:
+    const hardwareContextStr =
+      params.circuitContext && params.circuitContext.length > 0
+        ? `\nActive Circuit Hardware Context:\n${params.circuitContext.map((c) => `- ${c}`).join("\n")}\n`
+        : "";
+
+    const userNotesSection = trimmedNotes
+      ? `\nRequested Changes / User Issue (MANDATORY TO APPLY):\n"${trimmedNotes}"\n`
+      : "";
+
+    const systemInstruction =
+      "You are an expert embedded AVR C++ compiler and hardware diagnostic engineer for the Astronics Alpha (ATmega328P @ 16.0MHz). Repair all compiler diagnostics, hardware pin mismatches, and runtime logic defects directly, or apply the user's requested code changes, and return a complete modified sketch.";
+
+    const userPrompt = `Inspect and modify/repair the following Arduino sketch for Astronics Alpha (ATmega328P @ 16MHz):
 
 \`\`\`cpp
 ${params.code}
 \`\`\`
-
-Compiler Diagnostics:
+${hardwareContextStr}${userNotesSection}
+Diagnostics to Resolve:
 ${errorsSummary}
 
 Instructions:
-1. Fix all syntax, type, scoping, and semicolon errors in the sketch so it compiles with 0 errors.
-2. Keep the original circuit logic intact.
-3. Respond in this exact format:
+1. ${trimmedNotes ? "Apply ALL requested changes from 'Requested Changes / User Issue' above AND fix any syntax, type, scoping, library, pin-assignment, pinMode, or logic errors." : "Identify and fix ALL syntax, type, scoping, library, pin-assignment, pinMode, and logic errors (such as missing pinMode, non-PWM pins used with analogWrite, missing Serial.begin, wrong circuit pins, missing includes, or uninitialized variables) so the sketch compiles cleanly and matches the connected circuit hardware."}
+2. NEVER return the exact same input code unchanged when errors, mismatches, improvements, or requested changes exist.
+3. Keep unrelated working parts of the sketch intact.
+4. Respond in this exact format with ONLY the modified sketch in the code block:
 
-EXPLANATION: <1-2 sentences explaining what was corrected>
+EXPLANATION: <1-2 sentences explaining specifically what was changed or fixed>
 
 \`\`\`cpp
-<complete corrected code>
+<complete repaired/modified Arduino sketch>
 \`\`\``;
+
+    const parseFixResponse = (rawText: string) => {
+      let explanation = "Fixed compiler errors and updated sketch.";
+      const explMatch = /EXPLANATION:\s*(.*?)(?=\n```|$)/is.exec(rawText);
+      if (explMatch && explMatch[1]) {
+        explanation = explMatch[1].trim();
+      }
+      const fixedCode = this.extractPreferredChangedBlock(rawText, params.code);
+      return { fixedCode, explanation };
+    };
 
     const outputText = await this.executeWithFallback(ai, {
       contents: userPrompt,
-      systemInstruction:
-        "You are an expert compiler diagnostic engineer for Arduino / AVR C++ sketches targeting the Astronics Alpha (ATmega328P @ 16.0MHz). Fix all syntax and semantic errors, preserve circuit logic, and output the exact requested explanation and code block.",
-      temperature: 0.1,
+      systemInstruction,
       onChunk: params.onChunk,
       signal: params.signal,
     });
 
-    let explanation = "Fixed compiler errors and syntax issues in sketch.";
-    const explMatch = /EXPLANATION:\s*(.*?)(?=\n```|$)/is.exec(outputText);
-    if (explMatch && explMatch[1]) {
-      explanation = explMatch[1].trim();
-    }
-
-    const fixedCode = this.extractCodeBlock(outputText);
+    let { fixedCode, explanation } = parseFixResponse(outputText);
     if (!fixedCode) {
       throw new Error("Gemini was unable to generate a corrected sketch. Please retry.");
     }
 
+    // If the model echoed back the exact same code unchanged despite diagnostics, user notes, or audit mode,
+    // run one targeted follow-up pass explicitly forbidding an unchanged echo.
+    if (
+      normalizeCodeForComparison(fixedCode) === normalizeCodeForComparison(params.code) &&
+      (hasDiagnostics || trimmedNotes.length > 0 || params.allowAuditWhenClean)
+    ) {
+      const retryPrompt = `Your previous response returned the EXACT SAME code unchanged and applied zero edits.
+Do NOT repeat the original code verbatim.
+
+Original sketch:
+\`\`\`cpp
+${params.code}
+\`\`\`
+${hardwareContextStr}${userNotesSection}
+Diagnostics / Audit Findings:
+${errorsSummary}
+
+You MUST output a modified, improved, working Arduino sketch that directly resolves the diagnostics, circuit wiring mismatches, or user-requested changes (or fixes missing pinMode/Serial.begin/safety/timing bugs).
+Respond ONLY with:
+EXPLANATION: <specific changes made>
+
+\`\`\`cpp
+<complete modified Arduino sketch>
+\`\`\``;
+
+      const retryText = await this.executeWithFallback(ai, {
+        contents: retryPrompt,
+        systemInstruction,
+        onChunk: params.onChunk,
+        signal: params.signal,
+      });
+
+      const retryParsed = parseFixResponse(retryText);
+      if (retryParsed.fixedCode) {
+        fixedCode = retryParsed.fixedCode;
+        explanation = retryParsed.explanation;
+      }
+    }
+
+    const unchanged =
+      normalizeCodeForComparison(fixedCode) === normalizeCodeForComparison(params.code);
+
     return {
       fixedCode,
       explanation,
+      unchanged,
     };
   }
 
@@ -556,7 +727,6 @@ EXPLANATION: <1-2 sentences explaining what was corrected>
       contents: userPrompt,
       systemInstruction:
         "You are Astronia, ORBIT's embedded electronics & firmware engineering assistant (Astronics Alpha / ATmega328P @ 16MHz). Answer accurately, concisely, and concretely grounded in the provided circuit context.",
-      temperature: 0.25,
       onChunk: params.onChunk,
       signal: params.signal,
     });

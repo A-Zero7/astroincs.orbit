@@ -33,10 +33,8 @@ export interface TourStep {
   section: string;
   workspace?: WorkspaceId;
   title: string;
-  /** The three-part explanation shown in the tooltip. */
-  what: string;
-  use: string;
-  how: string;
+  /** Concise 1-2 line description shown in the tour tooltip. */
+  description: string;
   /** CSS selector(s). Without `union`, the first selector with a visible match wins. */
   target?: string | string[];
   /** Combine every visible match of every selector into one spotlight. */

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useRef, type ReactNode } from "react";
 import { useTheme } from "../theme/ThemeContext";
+import { cinematicAudio } from "../audio/cinematicLaunchAudio";
 
 export interface AstroniaSettings {
   theme: "parchment" | "midnight" | "system";
@@ -15,6 +16,7 @@ export interface AstroniaSettings {
   animateCurrentFlow: boolean;
   pauseOnError: boolean;
   componentRatingWarnings: boolean;
+  soundEnabled: boolean;
   simulationSpeed: "0.5x" | "1x" | "2x" | "4x";
   geminiApiKey: string;
 }
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: AstroniaSettings = {
   animateCurrentFlow: true,
   pauseOnError: false,
   componentRatingWarnings: true,
+  soundEnabled: true,
   simulationSpeed: "1x",
   geminiApiKey: "",
 };
@@ -300,6 +303,7 @@ export function applySettingsToDOM(settings: AstroniaSettings, isDarkTheme: bool
   root.setAttribute("data-show-pin-labels", String(settings.showPinLabels));
   root.setAttribute("data-highlight-power-rails", String(settings.highlightPowerRails));
   root.setAttribute("data-animate-current-flow", String(settings.animateCurrentFlow));
+  root.setAttribute("data-sound-enabled", String(settings.soundEnabled));
 
   if (settings.reduceMotion) {
     root.classList.add("reduce-motion");
@@ -329,8 +333,16 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
     try {
       const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (saved) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved) as Partial<AstroniaSettings>;
+        const legacyMuted = localStorage.getItem("astronia_launch_sound_muted") === "true";
+        return {
+          ...DEFAULT_SETTINGS,
+          soundEnabled: typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : !legacyMuted,
+          ...parsed,
+        };
       }
+      const legacyMuted = localStorage.getItem("astronia_launch_sound_muted") === "true";
+      return { ...DEFAULT_SETTINGS, soundEnabled: !legacyMuted };
     } catch {
       // Ignore
     }
@@ -365,6 +377,19 @@ export const SettingsProvider: React.FC<{ children: ReactNode }> = ({ children }
   useEffect(() => {
     applySettingsToDOM(activeSettings, isDark);
   }, [activeSettings, isDark]);
+
+  // Synchronize global Web Audio & browser voice synthesis mute state
+  useEffect(() => {
+    const muted = !activeSettings.soundEnabled;
+    cinematicAudio.setMuted(muted);
+    if (muted && typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speech cleanup failures
+      }
+    }
+  }, [activeSettings.soundEnabled]);
 
   const saveSettings = (newSettings: AstroniaSettings) => {
     try {

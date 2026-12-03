@@ -1162,7 +1162,7 @@ export const ComponentInspector: React.FC<ComponentInspectorProps> = ({
               <label className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#785c47] block">
                 Emitted Color
               </label>
-              <div className="grid grid-cols-5 gap-2 place-items-center py-1">
+              <div className="grid grid-cols-5 gap-2 place-items-center py-2">
                 {[
                   { name: "Red", color: "#e53e3e" },
                   { name: "Green", color: "#38a169" },
@@ -1176,11 +1176,11 @@ export const ComponentInspector: React.FC<ComponentInspectorProps> = ({
                       key={item.name}
                       type="button"
                       onClick={() => onPropertyChange(selectedComponent.id, "color", item.name.toLowerCase())}
-                      className={`w-7 h-7 rounded-[4px] border flex items-center justify-center transition-all cursor-pointer ${isSelected
+                      className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all cursor-pointer ${isSelected
                         ? "border-2 border-[#432616] ring-2 ring-[#432616]/30 scale-110 shadow-sm"
                         : "border-[#cfbea9] hover:scale-105 opacity-90 hover:opacity-100"
                         }`}
-                      style={{ backgroundColor: item.color }}
+                      style={{ backgroundColor: item.color, borderRadius: "9999px" }}
                       title={item.name}
                       aria-label={`LED Color: ${item.name}`}
                     />

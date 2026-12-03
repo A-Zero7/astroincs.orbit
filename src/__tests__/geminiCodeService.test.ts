@@ -57,16 +57,20 @@ describe("GeminiCodeService", () => {
   });
 
   describe("centralized modelConfig", () => {
-    it("uses stable default Gemini 2.5 Flash primary and Lite fallback without deprecated IDs", () => {
-      expect(GEMINI_MODEL_CONFIG.primaryModel).toBe("gemini-2.5-flash");
-      expect(GEMINI_MODEL_CONFIG.fallbackModels).toEqual(["gemini-2.5-flash-lite"]);
-      expect(GEMINI_MODEL_CONFIG.maxOutputTokens).toBe(4096);
+    it("uses upgraded Gemini 4 Hydrogen primary and 3.8/3.5 fallbacks without deprecated IDs", () => {
+      expect(GEMINI_MODEL_CONFIG.primaryModel).toBe("gemini-4-hydrogen");
+      expect(GEMINI_MODEL_CONFIG.fallbackModels).toEqual([
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+      ]);
+      expect(GEMINI_MODEL_CONFIG.maxOutputTokens).toBe(16_384);
       expect(GEMINI_MODEL_CONFIG.firstTokenTimeoutMs).toBe(20_000);
       const candidates = getGeminiModelCandidates();
-      expect(candidates[0]).toBe("gemini-2.5-flash");
-      expect(candidates).toContain("gemini-2.5-flash-lite");
+      expect(candidates[0]).toBe("gemini-4-hydrogen");
+      expect(candidates).toContain("gemini-3.8-flash");
+      expect(candidates).toContain("gemini-3.5-flash-lite");
       for (const id of candidates) {
-        expect(id).not.toMatch(/gemini-1\.5|gemini-2\.0|gemini-3\.8-flash/);
+        expect(id).not.toMatch(/gemini-1\.0|gemini-1\.5|gemini-2\.0|gemini-2\.5/);
       }
     });
   });
@@ -155,7 +159,8 @@ describe("GeminiCodeService", () => {
         config: { maxOutputTokens: number; abortSignal: AbortSignal };
       };
       expect(callArgs.model).toBe(GEMINI_MODEL_CONFIG.primaryModel);
-      expect(callArgs.config.maxOutputTokens).toBe(4096);
+      expect(callArgs.config.maxOutputTokens).toBe(16_384);
+      expect((callArgs.config as Record<string, unknown>).temperature).toBeUndefined();
       expect(callArgs.config.abortSignal).toBeInstanceOf(AbortSignal);
       expect(callArgs.contents).toContain("Blink LED");
       expect(callArgs.contents).toContain("Red LED (Pin 13)");
@@ -177,8 +182,8 @@ describe("GeminiCodeService", () => {
       });
 
       expect(mockGenerateContentStream).toHaveBeenCalledTimes(2);
-      expect(mockGenerateContentStream.mock.calls[0]![0].model).toBe("gemini-2.5-flash");
-      expect(mockGenerateContentStream.mock.calls[1]![0].model).toBe("gemini-2.5-flash-lite");
+      expect(mockGenerateContentStream.mock.calls[0]![0].model).toBe("gemini-4-hydrogen");
+      expect(mockGenerateContentStream.mock.calls[1]![0].model).toBe("gemini-3.8-flash");
       expect(result).toBe("void setup() {}\nvoid loop() {}");
     });
 
@@ -230,7 +235,7 @@ describe("GeminiCodeService", () => {
       });
 
       const assertion = expect(promise).rejects.toThrow(/timed out/i);
-      await vi.advanceTimersByTimeAsync(20_000 * 2 + 100);
+      await vi.advanceTimersByTimeAsync(20_000 * 3 + 100);
       await assertion;
     });
   });
@@ -286,11 +291,60 @@ describe("GeminiCodeService", () => {
       const fixCall = mockGenerateContentStream.mock.calls[0];
       expect(fixCall).toBeDefined();
       const callArgs = fixCall![0] as { model: string; contents: string };
-      expect(callArgs.model).toBe("gemini-2.5-flash");
+      expect(callArgs.model).toBe("gemini-4-hydrogen");
       expect(callArgs.contents).toContain("expected ';'");
       expect(callArgs.contents).toContain("Line 2, Column 22");
       expect(res.fixedCode).toBe(fixedCode);
       expect(res.explanation).toContain("Added missing semicolon");
+    });
+
+    it("retries automatically if Gemini returns the exact same code unchanged", async () => {
+      const badCode = "void setup() {\n  pinMode(13, OUTPUT)\n}\nvoid loop() {}";
+      const repairedCode = "void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {}";
+
+      mockGenerateContentStream
+        .mockResolvedValueOnce(
+          chunksOf([`EXPLANATION: Looked at code.\n\`\`\`cpp\n${badCode}\n\`\`\``])
+        )
+        .mockResolvedValueOnce(
+          chunksOf([`EXPLANATION: Fixed missing semicolon on line 2.\n\`\`\`cpp\n${repairedCode}\n\`\`\``])
+        );
+
+      const diags: CompilationDiagnostic[] = [
+        { line: 2, column: 22, message: "expected ';'", severity: "error", file: "sketch.ino" },
+      ];
+
+      const res = await service.fixCompilationErrors({
+        code: badCode,
+        diagnostics: diags,
+        apiKey: "test-key",
+      });
+
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(2);
+      expect(res.fixedCode).toBe(repairedCode);
+      expect(res.unchanged).toBe(false);
+    });
+
+    it("prefers a changed code block over an echoed original block when multiple blocks appear", async () => {
+      const originalCode = "void setup() {\n  digitalWrite(13, HIGH);\n}\nvoid loop() {}";
+      const updatedCode = "void setup() {\n  pinMode(13, OUTPUT);\n  digitalWrite(13, HIGH);\n}\nvoid loop() {}";
+
+      mockGenerateContentStream.mockResolvedValueOnce(
+        chunksOf([
+          `EXPLANATION: Added missing pinMode(13, OUTPUT).\n\`\`\`cpp\n${updatedCode}\n\`\`\`\nOriginal was:\n\`\`\`cpp\n${originalCode}\n\`\`\``,
+        ])
+      );
+
+      const res = await service.fixCompilationErrors({
+        code: originalCode,
+        diagnostics: [],
+        allowAuditWhenClean: true,
+        apiKey: "test-key",
+      });
+
+      expect(mockGenerateContentStream).toHaveBeenCalledTimes(1);
+      expect(res.fixedCode).toBe(updatedCode);
+      expect(res.unchanged).toBe(false);
     });
   });
 

@@ -4,7 +4,9 @@ import type {
   CircuitConnection,
 } from "../../core/types/circuit";
 import { useTheme } from "../../core/theme/ThemeContext";
-import { geminiCodeService, isGeminiAbortError, formatGeminiErrorMessage } from "../../core/ai/geminiCodeService";
+import { useSettings } from "../../core/settings/SettingsContext";
+import { GEMINI_MODEL_CONFIG } from "../../core/ai/modelConfig";
+import { geminiCodeService, isGeminiAbortError, isGeminiApiKeyError, formatGeminiErrorMessage } from "../../core/ai/geminiCodeService";
 import "./AiAssistantPanel.css";
 
 interface AiBotPanelProps {
@@ -56,8 +58,11 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
   isSimulating = false,
 }) => {
   const { isDark } = useTheme();
+  const { settings, updateSettings } = useSettings();
   const [activeTab, setActiveTab] = useState<"properties" | "inspector" | "history">("properties");
   const [inputPrompt, setInputPrompt] = useState("");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [showKeyPrompt, setShowKeyPrompt] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [appliedCodeId, setAppliedCodeId] = useState<string | null>(null);
@@ -237,8 +242,12 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
     setInputPrompt("");
     setIsThinking(true);
 
-    const apiKey = geminiCodeService.resolveApiKey();
+    const apiKey = geminiCodeService.resolveApiKey(settings.geminiApiKey);
     const query = trimmedPrompt.toLowerCase();
+
+    if (!apiKey) {
+      setShowKeyPrompt(true);
+    }
 
     if (apiKey && !query.includes("yes, please") && !query.includes("no, thanks")) {
       abortRef.current?.abort();
@@ -292,6 +301,9 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
             );
           } else {
             const msg = formatGeminiErrorMessage(err);
+            if (isGeminiApiKeyError(err)) {
+              setShowKeyPrompt(true);
+            }
             setMessages((prev) =>
               prev.map((m) => (m.id === botId ? { ...m, text: `Gemini Error: ${msg}` } : m))
             );
@@ -366,6 +378,10 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
   };
 
   const handleVoiceClick = () => {
+    if (!settings.soundEnabled) {
+      inputRef.current?.focus();
+      return;
+    }
     if ("webkitSpeechRecognition" in window || "SpeechRecognition" in window) {
       try {
         const SpeechRecognition =
@@ -798,12 +814,86 @@ export const AiBotPanel: React.FC<AiBotPanelProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
+      {/* Gemini API Key Prompt when no key is saved or key failed */}
+      {(showKeyPrompt || !geminiCodeService.resolveApiKey(settings.geminiApiKey)) && (
+        <div
+          style={{
+            margin: "0 12px 8px",
+            padding: "10px 12px",
+            borderRadius: "6px",
+            border: "1px solid var(--border-subtle)",
+            background: isDark ? "#1a1f28" : "#efe6d8",
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+            fontSize: "11px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <strong style={{ color: "var(--text-primary)" }}>
+              Gemini API Key ({GEMINI_MODEL_CONFIG.primaryModel})
+            </strong>
+            <a
+              href="https://aistudio.google.com/app/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: isDark ? "#6ee7b7" : "#047857", fontWeight: 600, textDecoration: "underline" }}
+            >
+              Get API Key
+            </a>
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder="Paste Gemini API key (AIzaSy...)"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: "28px",
+                padding: "0 8px",
+                borderRadius: "4px",
+                border: "1px solid var(--border-subtle)",
+                background: isDark ? "#111419" : "#faf5ee",
+                color: "var(--text-primary)",
+                fontSize: "11px",
+                fontFamily: "monospace",
+                outline: "none",
+              }}
+            />
+            <button
+              type="button"
+              className="btn primary"
+              style={{ flex: "none", padding: "0 10px", height: "28px", fontSize: "11px" }}
+              disabled={!apiKeyInput.trim()}
+              onClick={() => {
+                const nextKey = apiKeyInput.trim();
+                if (!nextKey) return;
+                updateSettings({ geminiApiKey: nextKey });
+                setApiKeyInput("");
+                setShowKeyPrompt(false);
+              }}
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Footer Input */}
       <div className="panel-footer">
         <div className="chat-input-wrapper">
           <span
-            style={{ color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", cursor: "pointer" }}
-            aria-label="Voice dictation"
+            style={{
+              color: "var(--text-secondary)",
+              display: "inline-flex",
+              alignItems: "center",
+              cursor: settings.soundEnabled ? "pointer" : "not-allowed",
+              opacity: settings.soundEnabled ? 1 : 0.4,
+            }}
+            aria-label={settings.soundEnabled ? "Voice dictation" : "Voice disabled (Sounds & Voice off)"}
+            title={settings.soundEnabled ? "Voice dictation" : "Voice disabled in Workspace Settings"}
             onClick={handleVoiceClick}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

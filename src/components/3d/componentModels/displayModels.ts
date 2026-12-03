@@ -85,15 +85,27 @@ export function createLcd16x2Model(
   paintLcdCanvas(canvas, row1, row2);
 
   const texture = new THREE.CanvasTexture(canvas);
-  const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.8, 2.6),
-    new THREE.MeshBasicMaterial({ map: texture })
-  );
+  const screenMat = new THREE.MeshStandardMaterial({
+    map: texture,
+    emissiveMap: texture,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 1.45,
+    roughness: 0.25,
+    metalness: 0.05,
+  });
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 2.6), screenMat);
   screen.rotateX(-Math.PI / 2);
   screen.position.set(0, 1.22, 0.15);
   screen.name = "lcd-screen-face";
   screen.userData = { canvas, texture };
   group.add(screen);
+
+  const screenLamp = new THREE.PointLight(0x38bdf8, 1.1, 10, 1.8);
+  screenLamp.name = "component-light";
+  screenLamp.position.set(0, 2.2, 0.15);
+  group.add(screenLamp);
+  (group as any).screenLamp = screenLamp;
+  (group as any).screenMat = screenMat;
 
   return group;
 }
@@ -135,16 +147,28 @@ export function createOledDisplayModel(
   paintOledCanvas(canvas, row1, row2, isActive);
 
   const texture = new THREE.CanvasTexture(canvas);
-  const screenFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 2.2),
-    new THREE.MeshBasicMaterial({ map: texture })
-  );
+  const screenMat = new THREE.MeshStandardMaterial({
+    map: texture,
+    emissiveMap: texture,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: isActive ? 1.65 : 0.0,
+    roughness: 0.2,
+    metalness: 0.05,
+  });
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), screenMat);
   screenFace.rotateX(-Math.PI / 2);
   screenFace.position.set(0, 0.83, 0.4);
   screenFace.name = "oled-screen-face";
   screenFace.visible = isActive;
   screenFace.userData = { canvas, texture };
   group.add(screenFace);
+
+  const screenLamp = new THREE.PointLight(0x38bdf8, isActive ? 1.15 : 0, 9, 1.8);
+  screenLamp.name = "component-light";
+  screenLamp.position.set(0, 1.65, 0.4);
+  group.add(screenLamp);
+  (group as any).screenLamp = screenLamp;
+  (group as any).screenMat = screenMat;
 
   return group;
 }

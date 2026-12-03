@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import "./App.css";
 import { AnimatePresence, motion } from "framer-motion";
-import { Folder, Compass, Settings, RotateCcw, X } from "lucide-react";
+import { Folder, Compass, Settings, RotateCcw, X, Volume2, VolumeX } from "lucide-react";
 
 import type {
   CircuitComponent,
@@ -80,7 +80,7 @@ function getDefaultProperties(type: string): Record<string, string | number | bo
 
 export default function App() {
   const { isDark } = useTheme();
-  const { settings } = useSettings();
+  const { settings, updateSettings } = useSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPropertiesPanelOpen, setIsPropertiesPanelOpen] = useState(true);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(true);
@@ -222,6 +222,51 @@ export default function App() {
     }
   }, [code]);
 
+function areFlatMapsEqual<T>(a: Record<string, T>, b: Record<string, T>): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i++) {
+    const k = aKeys[i]!;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function areNestedMapsEqual<T>(
+  a: Record<string, Record<string, T>>,
+  b: Record<string, Record<string, T>>
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i++) {
+    const k = aKeys[i]!;
+    if (!b[k] || !areFlatMapsEqual(a[k]!, b[k]!)) return false;
+  }
+  return true;
+}
+
+function areStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areLcdEqual(
+  a: { row1: string; row2: string } | null,
+  b: { row1: string; row2: string } | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.row1 === b.row1 && a.row2 === b.row2;
+}
+
   // Subscribe to Unified RuntimeController (single authoritative simulation pipeline)
   useEffect(() => {
     const unsubRuntime = runtimeController.addEventListener((event) => {
@@ -238,22 +283,25 @@ export default function App() {
             nextPins[bId] = bState.digitalOutputs;
             nextPwms[bId] = bState.pwmOutputs;
           }
-          setBoardPinStates(nextPins);
-          setBoardPwmValues(nextPwms);
+          setBoardPinStates((prev) => (areNestedMapsEqual(prev, nextPins) ? prev : nextPins));
+          setBoardPwmValues((prev) => (areNestedMapsEqual(prev, nextPwms) ? prev : nextPwms));
           const focusState = (focusId && bStates[focusId]) || Object.values(bStates)[0];
           if (focusState) {
-            setMcuPinStates(focusState.digitalOutputs);
-            setMcuPwmValues(focusState.pwmOutputs);
-            setMcuLcdText(focusState.lcdText ?? null);
-            setActiveSketchPins(focusState.activePins);
+            setMcuPinStates((prev) => (areFlatMapsEqual(prev, focusState.digitalOutputs) ? prev : focusState.digitalOutputs));
+            setMcuPwmValues((prev) => (areFlatMapsEqual(prev, focusState.pwmOutputs) ? prev : focusState.pwmOutputs));
+            const nextLcd = focusState.lcdText ?? null;
+            setMcuLcdText((prev) => (areLcdEqual(prev, nextLcd) ? prev : nextLcd));
+            setActiveSketchPins((prev) => (areStringArraysEqual(prev, focusState.activePins) ? prev : focusState.activePins));
             return;
           }
         }
-        setMcuPinStates(fw.digitalOutputs);
-        setMcuPwmValues(fw.pwmOutputs);
-        setMcuLcdText(fw.lcdText ?? null);
+        setMcuPinStates((prev) => (areFlatMapsEqual(prev, fw.digitalOutputs) ? prev : fw.digitalOutputs));
+        setMcuPwmValues((prev) => (areFlatMapsEqual(prev, fw.pwmOutputs) ? prev : fw.pwmOutputs));
+        const nextLcd = fw.lcdText ?? null;
+        setMcuLcdText((prev) => (areLcdEqual(prev, nextLcd) ? prev : nextLcd));
         if (Array.isArray(event.payload.activePins)) {
-          setActiveSketchPins(event.payload.activePins);
+          const nextActivePins = event.payload.activePins;
+          setActiveSketchPins((prev) => (areStringArraysEqual(prev, nextActivePins) ? prev : nextActivePins));
         }
       } else if (event.type === "stateChange") {
         if (event.state === "STOPPED") {
@@ -1472,6 +1520,31 @@ export default function App() {
     input.click();
   }, [pushHistorySnapshot, settings.simulationSpeed]);
 
+  const handleOpenSettingsModal = useCallback(() => setIsSettingsOpen(true), []);
+  const handleNavigateToDevelop = useCallback(() => handleWorkspaceChange("develop"), [handleWorkspaceChange]);
+  const handleTogglePropertiesPanel = useCallback(() => setIsPropertiesPanelOpen((prev) => !prev), []);
+  const handleToggleAiPanel = useCallback(() => setIsAiPanelOpen((prev) => !prev), []);
+  const handleOpenDevelopFile = useCallback(() => {
+    const inp = document.querySelector('input[type="file"]') as HTMLInputElement;
+    inp?.click();
+  }, []);
+  const handleClearSerialLogs = useCallback(() => setSerialLogs([]), []);
+  const handleSendSerialLog = useCallback((text: string) => {
+    setSerialLogs((prev) => [...prev, `[TX] > ${text}`]);
+    runtimeController.sendSerialInput(text, resolvedActiveBoardIdRef.current ?? undefined);
+  }, []);
+  const handleUndoRedoStateChange = useCallback((u: boolean, r: boolean) => {
+    setCanUndoCode(u);
+    setCanRedoCode(r);
+  }, []);
+  const handleRegisterUndoRedo = useCallback((handlers: { undo: () => void; redo: () => void }) => {
+    codeUndoHandlerRef.current = handlers.undo;
+    codeRedoHandlerRef.current = handlers.redo;
+  }, []);
+  const handleSwitchMode = useCallback((mode: 'design' | 'explore' | 'develop') => handleWorkspaceChange(mode), [handleWorkspaceChange]);
+  const handleGoHome = useCallback(() => setCurrentView("home"), []);
+  const handleToggleAutoRotate = useCallback(() => setIsTurntableActive((prev) => !prev), []);
+
   if (currentView === "home") {
     return (
       <AstroniaHomePage
@@ -1607,8 +1680,29 @@ export default function App() {
               </button>
             </div>
 
-            {/* Bottom settings — Pure symbol without outer shape */}
+            {/* Bottom sound/voice toggle & settings — Pure symbols without outer shape */}
             <div className="flex flex-col gap-2 items-center">
+              <button
+                type="button"
+                data-no-sound
+                onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
+                className={`w-8 h-8 flex items-center justify-center transition cursor-pointer ${settings.soundEnabled
+                  ? isDark
+                    ? "text-gray-400 hover:text-white"
+                    : "text-[#725743] hover:text-[#1f140e]"
+                  : isDark
+                    ? "text-rose-400 hover:text-rose-300"
+                    : "text-[#9f1239] hover:text-[#881337]"
+                  }`}
+                aria-label={settings.soundEnabled ? "Turn off system sounds & voice" : "Turn on system sounds & voice"}
+                title={settings.soundEnabled ? "Sounds & Voice: On" : "Sounds & Voice: Off"}
+              >
+                {settings.soundEnabled ? (
+                  <Volume2 className="w-4.5 h-4.5" strokeWidth={1.8} />
+                ) : (
+                  <VolumeX className="w-4.5 h-4.5" strokeWidth={1.8} />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(true)}
@@ -1630,16 +1724,16 @@ export default function App() {
           {/* Workspaces Display Area */}
           <div className="flex-1 h-full overflow-hidden relative">
             <div
-              className="w-full h-full absolute inset-0 transition-opacity duration-200"
+              className="w-full h-full absolute inset-0"
               style={{
                 visibility: activeWorkspace === "design" ? "visible" : "hidden",
                 pointerEvents: activeWorkspace === "design" ? "auto" : "none",
                 zIndex: activeWorkspace === "design" ? 10 : 0,
-                opacity: activeWorkspace === "design" ? 1 : 0,
               }}
             >
               <DesignWorkspace
-                onOpenSettings={() => setIsSettingsOpen(true)}
+                isActive={activeWorkspace === "design"}
+                onOpenSettings={handleOpenSettingsModal}
                 components={components}
                 connections={connections}
                 zoom={zoom}
@@ -1663,30 +1757,26 @@ export default function App() {
                 onDeleteComponent={handleDeleteComponent}
                 code={code}
                 onCodeChange={setCode}
-                onNavigateToDevelop={() => handleWorkspaceChange("develop")}
+                onNavigateToDevelop={handleNavigateToDevelop}
                 isRightPanelOpen={isPropertiesPanelOpen}
-                onToggleRightPanel={() => setIsPropertiesPanelOpen((prev) => !prev)}
+                onToggleRightPanel={handleTogglePropertiesPanel}
                 onToggleSimulation={handleToggleSimulation}
                 isUploading={isUploading}
               />
             </div>
 
             <div
-              className="w-full h-full absolute inset-0 transition-opacity duration-200"
+              className="w-full h-full absolute inset-0"
               style={{
                 visibility: activeWorkspace === "develop" ? "visible" : "hidden",
                 pointerEvents: activeWorkspace === "develop" ? "auto" : "none",
                 zIndex: activeWorkspace === "develop" ? 10 : 0,
-                opacity: activeWorkspace === "develop" ? 1 : 0,
               }}
             >
               <DevelopWorkspace
                 isActive={activeWorkspace === "develop"}
                 fileName={activeFileName}
-                onOpenFile={() => {
-                  const inp = document.querySelector('input[type="file"]') as HTMLInputElement;
-                  inp?.click();
-                }}
+                onOpenFile={handleOpenDevelopFile}
                 code={code}
                 onCodeChange={setCode}
                 onUploadCode={handleUploadCode}
@@ -1694,11 +1784,8 @@ export default function App() {
                 activeBoardId={resolvedActiveBoardId}
                 onSelectBoard={handleSelectBoard}
                 serialLogs={serialLogs}
-                onClearSerial={() => setSerialLogs([])}
-                onSendSerial={(text) => {
-                  setSerialLogs((prev) => [...prev, `[TX] > ${text}`]);
-                  runtimeController.sendSerialInput(text, resolvedActiveBoardId ?? undefined);
-                }}
+                onClearSerial={handleClearSerialLogs}
+                onSendSerial={handleSendSerialLog}
                 pinStates={mcuPinStates}
                 pwmValues={mcuPwmValues}
                 activeSketchPins={activeSketchPins}
@@ -1713,34 +1800,28 @@ export default function App() {
                 onRotateComponent={handleRotateComponent}
                 onDeleteComponent={handleDeleteComponent}
                 isRightPanelOpen={isAiPanelOpen}
-                onToggleRightPanel={() => setIsAiPanelOpen((prev) => !prev)}
-                onUndoRedoStateChange={(u, r) => {
-                  setCanUndoCode(u);
-                  setCanRedoCode(r);
-                }}
-                onRegisterUndoRedo={(handlers) => {
-                  codeUndoHandlerRef.current = handlers.undo;
-                  codeRedoHandlerRef.current = handlers.redo;
-                }}
+                onToggleRightPanel={handleToggleAiPanel}
+                onUndoRedoStateChange={handleUndoRedoStateChange}
+                onRegisterUndoRedo={handleRegisterUndoRedo}
               />
             </div>
 
             <div
-              className="w-full h-full absolute inset-0 transition-opacity duration-200"
+              className="w-full h-full absolute inset-0"
               style={{
                 visibility: activeWorkspace === "explore" ? "visible" : "hidden",
                 pointerEvents: activeWorkspace === "explore" ? "auto" : "none",
                 zIndex: activeWorkspace === "explore" ? 10 : 0,
-                opacity: activeWorkspace === "explore" ? 1 : 0,
               }}
             >
               <Explore3DWorkspace
+                isActive={activeWorkspace === "explore"}
                 isDark={isDark}
                 projectName={projectName}
                 onProjectNameChange={setProjectName}
                 onSaveAs={handleSaveToSystem}
-                onSwitchMode={(mode) => handleWorkspaceChange(mode)}
-                onGoHome={() => setCurrentView("home")}
+                onSwitchMode={handleSwitchMode}
+                onGoHome={handleGoHome}
                 components={components}
                 connections={connections}
                 simulationState={effectiveSimulationState}
@@ -1751,7 +1832,7 @@ export default function App() {
                 boardPwmValues={boardPwmValues}
                 mcuLcdText={mcuLcdText}
                 isAutoRotate={isTurntableActive}
-                onToggleAutoRotate={() => setIsTurntableActive((prev) => !prev)}
+                onToggleAutoRotate={handleToggleAutoRotate}
                 buttonStates={buttonStates}
                 onButtonToggle={handleButtonToggle}
                 isUploading={isUploading}

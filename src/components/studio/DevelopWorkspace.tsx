@@ -9,6 +9,7 @@ import { geminiCodeService, isGeminiApiKeyError, isGeminiAbortError, formatGemin
 import { GEMINI_MODEL_CONFIG } from "../../core/ai/modelConfig";
 import { webSerialHardware } from "../../core/hardware/webSerialHardware";
 import { projectStore } from "../../core/project/projectStore";
+import { analyzeCodeWiringIssues } from "../../core/circuit/codeCircuitGuidance";
 import OscilloscopeView from "./OscilloscopeView";
 import {
   ChevronDown, ChevronRight, ChevronUp, Copy,
@@ -115,7 +116,7 @@ const MONO = 'Consolas, "SFMono-Regular", Menlo, monospace';
 
 const useThemeSafe = () => {
   const theme = useOptionalTheme();
-  return theme ?? { isDark: false, theme: "light" as const, toggleTheme: () => {}, setTheme: () => {}, colors: {} as Record<string, string> };
+  return theme ?? { isDark: false, theme: "light" as const, toggleTheme: () => { }, setTheme: () => { }, colors: {} as Record<string, string> };
 };
 
 const TEMPLATES: Template[] = [
@@ -155,7 +156,97 @@ function makeDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
-export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
+const DevelopPaletteContext = React.createContext<{ c: typeof DARK_COLORS; isDark: boolean }>({
+  c: DARK_COLORS,
+  isDark: true,
+});
+
+const IconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { title: string }> = React.memo(
+  ({ title, children, style, ...btnProps }) => {
+    const { c } = React.useContext(DevelopPaletteContext);
+    return (
+      <button
+        title={title}
+        {...btnProps}
+        style={{
+          width: 28,
+          height: 27,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          border: `1px solid ${c.line}`,
+          background: c.panel,
+          color: c.muted,
+          borderRadius: 3,
+          cursor: "pointer",
+          ...style,
+        }}
+      >
+        {children}
+      </button>
+    );
+  }
+);
+
+const ActionButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "green" | "neutral" | "outline" }> = React.memo(
+  ({ tone = "outline", children, style, ...btnProps }) => {
+    const { c } = React.useContext(DevelopPaletteContext);
+    const colors =
+      tone === "green"
+        ? { bg: c.green, fg: "#FFFFFF", border: c.green }
+        : tone === "neutral"
+          ? { bg: c.btnNeutralBg, fg: c.text, border: c.line }
+          : { bg: c.panel, fg: c.text, border: c.line };
+    return (
+      <button
+        {...btnProps}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 6,
+          height: 29,
+          padding: "0 10px",
+          border: `1px solid ${colors.border}`,
+          background: colors.bg,
+          color: colors.fg,
+          borderRadius: 3,
+          font: `600 11px ${FONT}`,
+          cursor: btnProps.disabled ? "not-allowed" : "pointer",
+          opacity: btnProps.disabled ? 0.6 : 1,
+          whiteSpace: "nowrap",
+          ...style,
+        }}
+      >
+        {children}
+      </button>
+    );
+  }
+);
+
+const SyntaxLine: React.FC<{ tokens: CodeToken[] }> = React.memo(({ tokens }) => {
+  const { isDark } = React.useContext(DevelopPaletteContext);
+  const palette = isDark ? VSCODE_COLORS : VSCODE_LIGHT_COLORS;
+  return (
+    <>
+      {tokens.length
+        ? tokens.map((token, index) => (
+          <span
+            key={index}
+            style={{
+              color: palette[token.type],
+              fontStyle: token.type === "comment" ? "italic" : "normal",
+            }}
+          >
+            {token.text}
+          </span>
+        ))
+        : " "}
+    </>
+  );
+});
+
+const DevelopWorkspaceImpl: React.FC<DevelopWorkspaceProps> = (props) => {
   const {
     fileName = "sketch.ino", code, onCodeChange, onUploadCode, boards = [], activeBoardId = null, onSelectBoard, serialLogs, onClearSerial,
     onSendSerial, pinStates, pwmValues, activeSketchPins = [], isSimulating, allComponents = [], connections = [],
@@ -165,20 +256,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
   const { settings, updateSettings } = useSettings();
   const { isDark } = useThemeSafe();
   const c = isDark ? DARK_COLORS : LIGHT_COLORS;
-
-  const IconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { title: string }> = ({ title, children, style, ...btnProps }) => (
-    <button title={title} {...btnProps} style={{ width: 28, height: 27, display: "inline-flex", alignItems: "center", justifyContent: "center", border: `1px solid ${c.line}`, background: c.panel, color: c.muted, borderRadius: 3, cursor: "pointer", ...style }}>{children}</button>
-  );
-
-  const ActionButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "green" | "neutral" | "outline" }> = ({ tone = "outline", children, style, ...btnProps }) => {
-    const colors = tone === "green" ? { bg: c.green, fg: "#FFFFFF", border: c.green } : tone === "neutral" ? { bg: c.btnNeutralBg, fg: c.text, border: c.line } : { bg: c.panel, fg: c.text, border: c.line };
-    return <button {...btnProps} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, height: 29, padding: "0 10px", border: `1px solid ${colors.border}`, background: colors.bg, color: colors.fg, borderRadius: 3, font: `600 11px ${FONT}`, cursor: btnProps.disabled ? "not-allowed" : "pointer", opacity: btnProps.disabled ? .6 : 1, whiteSpace: "nowrap", ...style }}>{children}</button>;
-  };
-
-  const SyntaxLine: React.FC<{ tokens: CodeToken[] }> = ({ tokens }) => {
-    const palette = isDark ? VSCODE_COLORS : VSCODE_LIGHT_COLORS;
-    return <>{tokens.length ? tokens.map((token, index) => <span key={index} style={{ color: palette[token.type], fontStyle: token.type === "comment" ? "italic" : "normal" }}>{token.text}</span>) : " "}</>;
-  };
+  const paletteCtxValue = useMemo(() => ({ c, isDark }), [c, isDark]);
 
   // Load sketches from projectStore or initialize from active code
   const [sketches, setSketches] = useState<SketchFile[]>(() => {
@@ -517,8 +595,11 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
       };
     }
     updateUndoRedoFlags(activeId);
+  }, [activeId, activeCode, updateUndoRedoFlags]);
+
+  useEffect(() => {
     syncScroll();
-  }, [activeId, activeCode, updateUndoRedoFlags, syncScroll]);
+  }, [activeId, syncScroll]);
 
   useEffect(() => {
     onRegisterUndoRedo?.({ undo: undoCode, redo: redoCode });
@@ -584,12 +665,72 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     return result;
   }, [allComponents, connections]);
 
+  const codeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingParentCodeRef = useRef<string | null>(null);
+
+  const flushCodeSync = useCallback(() => {
+    if (codeSyncTimerRef.current) {
+      clearTimeout(codeSyncTimerRef.current);
+      codeSyncTimerRef.current = null;
+    }
+    if (pendingParentCodeRef.current !== null) {
+      const latest = pendingParentCodeRef.current;
+      pendingParentCodeRef.current = null;
+      onCodeChange(latest);
+    }
+  }, [onCodeChange]);
+
+  useEffect(() => {
+    if (!isActive) {
+      flushCodeSync();
+    }
+  }, [isActive, flushCodeSync]);
+
+  useEffect(() => {
+    return () => {
+      if (codeSyncTimerRef.current) {
+        clearTimeout(codeSyncTimerRef.current);
+        codeSyncTimerRef.current = null;
+      }
+      if (pendingParentCodeRef.current !== null) {
+        onCodeChange(pendingParentCodeRef.current);
+        pendingParentCodeRef.current = null;
+      }
+    };
+  }, [onCodeChange]);
+
   const updateActiveCode = useCallback((next: string, options?: { immediate?: boolean }) => {
-    setSketches(prev => prev.map(s => s.id === activeId ? { ...s, code: next, savedAt: nowLabel() } : s));
-    setSavedAt(nowLabel());
-    onCodeChange(next);
+    setSketches(prev => prev.map(s => s.id === activeId ? { ...s, code: next } : s));
     if (diagnostics.length) setDiagnostics([]);
     pushCodeHistory(activeId, next, options?.immediate);
+
+    if (options?.immediate) {
+      if (codeSyncTimerRef.current) {
+        clearTimeout(codeSyncTimerRef.current);
+        codeSyncTimerRef.current = null;
+      }
+      pendingParentCodeRef.current = null;
+      const label = nowLabel();
+      setSavedAt(label);
+      setSketches(prev => prev.map(s => s.id === activeId ? { ...s, savedAt: label } : s));
+      onCodeChange(next);
+    } else {
+      pendingParentCodeRef.current = next;
+      if (codeSyncTimerRef.current) {
+        clearTimeout(codeSyncTimerRef.current);
+      }
+      codeSyncTimerRef.current = setTimeout(() => {
+        codeSyncTimerRef.current = null;
+        if (pendingParentCodeRef.current !== null) {
+          const latest = pendingParentCodeRef.current;
+          pendingParentCodeRef.current = null;
+          const label = nowLabel();
+          setSavedAt(label);
+          setSketches(prev => prev.map(s => s.id === activeId ? { ...s, savedAt: label } : s));
+          onCodeChange(latest);
+        }
+      }, 180);
+    }
   }, [activeId, diagnostics.length, onCodeChange, pushCodeHistory]);
 
   const compile = useCallback(async (
@@ -702,14 +843,9 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     }
   }, [compile, getFileOnScreen, onUploadCode, allComponents, activeBoardId]);
 
-  // Toolbar Upload button targets physical board if connected, else virtual simulation board
+  // Toolbar Upload button targets the Design workspace's virtual simulation board only
+  // (Physical board flashing is triggered explicitly via HardwarePortSelector's "Upload Directly to Hardware" button)
   const upload = useCallback(async () => {
-    // If a physical hardware board is currently connected via Web Serial, prioritize physical flashing
-    if (webSerialHardware.isConnected()) {
-      await flashPhysicalHardware();
-      return;
-    }
-
     // Strict Board Existence Guard for virtual simulation upload
     const hasBoard = allComponents.some((comp) => comp.type === "astronics-alpha");
     if (!hasBoard) {
@@ -750,7 +886,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     window.dispatchEvent(new CustomEvent("astronia:upload-result", {
       detail: { success: true, message: `'${targetName}' loaded on virtual Astronics Alpha` }
     }));
-  }, [compile, getFileOnScreen, onUploadCode, flashPhysicalHardware, allComponents, activeBoardId]);
+  }, [compile, getFileOnScreen, onUploadCode, allComponents, activeBoardId]);
 
   useEffect(() => {
     const onCompile = () => { void compile(); };
@@ -961,7 +1097,9 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
       return;
     }
     if (action === "generate" && !prompt.trim()) return;
-    if (action === "fix" && (!activeCode || activeCode.trim().length === 0)) {
+    flushCodeSync();
+    const { code: liveCode, name: liveName } = getFileOnScreen();
+    if (action === "fix" && (!liveCode || liveCode.trim().length === 0)) {
       setAiError("No code in editor to fix. Create or open a sketch first.");
       setLogs(prev => [...prev, "> [Astronia] No code in editor to fix. Create a sketch first."]);
       return;
@@ -993,25 +1131,39 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
         if (controller.signal.aborted) return;
         setAiResult({
           code: generated,
-          original: activeCode,
+          original: liveCode,
           explanation: `Generated Arduino sketch for: ${prompt.trim()}`,
           kind: "generate",
         });
       } else {
-        // Automatically compile first if diagnostics array is empty
-        let diagsToFix = diagnostics;
+        // Automatically compile live code first if compiler diagnostics are empty
+        let diagsToFix = [...diagnostics];
         if (diagsToFix.length === 0) {
-          const checkRes = await compile(activeCode, active?.name || fileName, { silentToast: true });
+          const checkRes = await compile(liveCode, liveName, { silentToast: true });
           if (controller.signal.aborted) return;
           if (checkRes?.diagnostics && checkRes.diagnostics.length > 0) {
-            diagsToFix = checkRes.diagnostics;
+            diagsToFix = [...checkRes.diagnostics];
           }
         }
 
+        // Also surface hardware pin/wiring mismatches so Fix Diagnostics repairs pin assignments
+        const wiringIssues = analyzeCodeWiringIssues(allComponents, connections, liveCode);
+        wiringIssues.forEach((issue) => {
+          diagsToFix.push({
+            file: liveName,
+            line: 1,
+            column: 1,
+            severity: issue.type === "info" ? "warning" : "error",
+            message: `[Circuit Wiring] ${issue.title}: ${issue.message}`,
+          });
+        });
+
         const fixed = await geminiCodeService.fixCompilationErrors({
-          code: activeCode,
+          code: liveCode,
           diagnostics: diagsToFix,
           circuitContext: contextLines,
+          userNotes: prompt.trim() || undefined,
+          allowAuditWhenClean: true,
           apiKey: key,
           signal: controller.signal,
           onChunk: (partial) => {
@@ -1021,9 +1173,20 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
           },
         });
         if (controller.signal.aborted) return;
+        const normalizedOrig = liveCode.replace(/\r\n/g, "\n").trim();
+        const normalizedFixed = fixed.fixedCode.replace(/\r\n/g, "\n").trim();
+        if (fixed.unchanged || normalizedOrig === normalizedFixed) {
+          const noChangeMsg =
+            diagsToFix.length > 0 || prompt.trim().length > 0
+              ? "Astronia AI returned the same code with 0 changes. Specify the exact fix or edit you want in the prompt box and click Send again."
+              : "No syntax or wiring issues were found to change. Describe the modification you want in the prompt box and click Send.";
+          setAiError(noChangeMsg);
+          setLogs(prev => [...prev, `> [Astronia] ${noChangeMsg}`]);
+          return;
+        }
         setAiResult({
           code: fixed.fixedCode,
-          original: activeCode,
+          original: liveCode,
           explanation: fixed.explanation,
           kind: "fix",
         });
@@ -1082,7 +1245,7 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
     if (!serialInput.trim()) return;
     const textToSend = serialInput.trim();
     onSendSerial(textToSend);
-    webSerialHardware.sendSerialText(textToSend).catch(() => {});
+    webSerialHardware.sendSerialText(textToSend).catch(() => { });
     setLogs(prev => [...prev, `[Serial TX] ${textToSend}`]);
     setSerialInput("");
   };
@@ -1143,760 +1306,798 @@ export const DevelopWorkspace: React.FC<DevelopWorkspaceProps> = (props) => {
   const smallText: React.CSSProperties = { fontSize: 11, color: c.muted };
 
   return (
-    <div style={{ width: "100%", height: "100%", minHeight: 0, display: "flex", overflow: "hidden", background: c.page, color: c.text, fontFamily: FONT, fontSize: 12, borderTop: `1px solid ${c.line}` }}>
-      <style>{`
+    <DevelopPaletteContext.Provider value={paletteCtxValue}>
+      <div style={{ width: "100%", height: "100%", minHeight: 0, display: "flex", overflow: "hidden", background: c.page, color: c.text, fontFamily: FONT, fontSize: 12, borderTop: `1px solid ${c.line}` }}>
+        <style>{`
         .orbit-editor-tabs-scroll { scrollbar-width: none; }
         .orbit-editor-tabs-scroll::-webkit-scrollbar { display: none; }
       `}</style>
-      {/* Develop Sidebar */}
-      <aside style={{ width: leftPanelWidth, minWidth: 180, maxWidth: 420, flex: `0 0 ${leftPanelWidth}px`, display: "flex", flexDirection: "column", borderRight: `1px solid ${c.line}`, background: c.panel, minHeight: 0 }}>
-        <div style={{ height: 42, flex: "0 0 42px", display: "flex", alignItems: "center", padding: "0 12px", borderBottom: `1px solid ${c.line}` }}>
-          <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".06em" }}>DEVELOP</span>
-        </div>
-        <div data-tour="develop-sketches" style={{ padding: "13px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={sectionLabel}>SKETCHES</span><IconButton title="New sketch" onClick={createSketch}><Plus size={13} /></IconButton></div>
-        <div data-tour="develop-sketches" style={{ padding: "0 7px 10px" }}>
-          {sketches.length === 0 ? (
-            <div style={{ padding: "8px 7px", fontSize: 11, color: c.muted, fontStyle: "italic" }}>No sketches open</div>
-          ) : (
-            sketches.map(sketch => <div key={sketch.id} onClick={() => selectSketch(sketch)} style={{ height: 29, display: "flex", alignItems: "center", gap: 7, padding: "0 7px", marginBottom: 2, cursor: "pointer", border: `1px solid ${activeId === sketch.id ? c.line : "transparent"}`, borderRadius: 2, background: activeId === sketch.id ? c.activeItem : "transparent", color: c.text }}>
-              <Pencil size={12} color={activeId === sketch.id ? c.green : c.muted} /><span style={{ flex: 1, fontSize: 11, fontWeight: activeId === sketch.id ? 700 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sketch.name}</span>
-              <IconButton title="Rename sketch" onClick={e => { e.stopPropagation(); startRenameSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Pencil size={12} /></IconButton>
-              <IconButton title="Delete sketch" onClick={e => { e.stopPropagation(); deleteSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Trash2 size={12} /></IconButton>
-              {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: 2, background: c.green }} />}
-            </div>)
-          )}
-        </div>
-        <div data-tour="develop-templates" style={{ padding: "2px 12px 7px" }}><span style={sectionLabel}>TEMPLATES</span></div>
-        <div data-tour="develop-templates" style={{ padding: "0 7px", overflowY: "auto" }}>
-          {TEMPLATES.map(template => <button key={template.id} onClick={() => chooseTemplate(template)} style={{ width: "100%", height: 25, display: "flex", alignItems: "center", gap: 7, border: 0, background: "transparent", padding: "0 10px", color: c.text, textAlign: "left", cursor: "pointer", font: `500 11px ${FONT}` }}><FileCode2 size={13} color={c.muted} /><span style={{ flex: 1 }}>{template.title}</span><span style={{ fontSize: 10.5, color: c.muted, whiteSpace: "nowrap" }}>{template.meta}</span></button>)}
-        </div>
-        <div style={{ marginTop: "auto", borderTop: `1px solid ${c.line}` }}>
-          <button onClick={() => setShowOutline(v => !v)} style={{ width: "100%", height: 32, border: 0, borderBottom: `1px solid ${c.line}`, background: "transparent", display: "flex", alignItems: "center", gap: 7, padding: "0 12px", textAlign: "left", color: c.text, cursor: "pointer", font: `600 10px ${FONT}` }}>{showOutline ? <ChevronDown size={13} /> : <ChevronRight size={13} />} OUTLINE</button>
-          {showOutline && <div style={{ padding: "7px 22px", ...smallText }}> {activeCode.includes("setup") && <div>setup()</div>}{activeCode.includes("loop") && <div>loop()</div>}</div>}
-          <button onClick={() => setShowTimeline(v => !v)} style={{ width: "100%", height: 32, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: 7, padding: "0 12px", textAlign: "left", color: c.text, cursor: "pointer", font: `600 10px ${FONT}` }}>{showTimeline ? <ChevronDown size={13} /> : <ChevronRight size={13} />} TIMELINE</button>
-          {showTimeline && <div style={{ padding: "7px 22px", ...smallText }}>{active?.savedAt || savedAt}</div>}
-        </div>
-      </aside>
-
-      {/* Draggable Divider for Left Sidebar */}
-      <div
-        onPointerDown={handleLeftResizeStart}
-        className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark ? "hover:bg-[#383838] active:bg-[#4a4a4a]" : "hover:bg-[#c9b7a4] active:bg-[#967d67]"}`}
-        aria-label="Drag sideways to resize left panel"
-      >
-        <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
-      </div>
-
-      {/* Editor and console */}
-      <main style={{ flex: "1 1 auto", minWidth: 360, display: "flex", flexDirection: "column", minHeight: 0, background: c.editor }}>
-        {/* VS Code Editor Tabs Bar */}
-        <div data-tour="develop-editor-tabs" style={{ height: 35, flex: "0 0 35px", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: `1px solid ${c.line}`, background: c.panel, overflow: "hidden" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              height: "100%",
-              flex: "1 1 auto",
-              minWidth: 0,
-              overflowX: "auto",
-              overflowY: "hidden",
-            }}
-            className="orbit-editor-tabs-scroll"
-          >
-            {openSketches.map((sketch) => {
-              const isActive = sketch.id === (active?.id ?? activeId);
-              const isEditingThis = editingSketchId === sketch.id;
-              return (
-                <div
-                  key={sketch.id}
-                  onClick={() => selectSketch(sketch)}
-                  title={isEditingThis ? undefined : `Click to switch, pencil to rename ${sketch.name}`}
-                  style={{
-                    height: "100%",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "0 8px 0 10px",
-                    borderRight: `1px solid ${c.line}`,
-                    borderTop: isActive ? `2px solid ${c.green}` : "2px solid transparent",
-                    background: isActive ? c.editor : c.tabInactive,
-                    color: isActive ? c.text : c.muted,
-                    cursor: isEditingThis ? "text" : "pointer",
-                    userSelect: "none",
-                    flexShrink: 0,
-                    maxWidth: 240,
-                    minWidth: 90,
-                    transition: "all 0.12s ease",
-                  }}
-                >
-                  {/* Pencil symbol (replaces FileCode2 symbol) */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectSketch(sketch);
-                      startRenameSketch(sketch.id);
-                    }}
-                    title="Rename code file"
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      padding: "2px",
-                      borderRadius: 3,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: isActive ? c.green : c.muted,
-                      flexShrink: 0,
-                      opacity: isActive ? 0.95 : 0.6,
-                      transition: "opacity 0.12s ease, background 0.12s ease",
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.opacity = "1";
-                      e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.06)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.opacity = isActive ? "0.95" : "0.6";
-                      e.currentTarget.style.background = "transparent";
-                    }}
-                  >
-                    <Pencil size={12} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-                  </button>
-
-                  {/* Code File Title (Inline editable in real time similar to project title) */}
-                  {isEditingThis ? (
-                    <input
-                      type="text"
-                      value={editingSketchName}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setEditingSketchName(val);
-                        // Real-time update across tabs and workspace
-                        setSketches((prev) =>
-                          prev.map((s) => (s.id === sketch.id ? { ...s, name: val } : s))
-                        );
-                      }}
-                      onBlur={() => commitSketchRename(sketch.id, editingSketchName)}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === "Enter") {
-                          commitSketchRename(sketch.id, editingSketchName);
-                        } else if (e.key === "Escape") {
-                          cancelSketchRename(sketch.id);
-                        }
-                      }}
-                      onKeyUp={(e) => e.stopPropagation()}
-                      onKeyPress={(e) => e.stopPropagation()}
-                      autoFocus
-                      onClick={(e) => e.stopPropagation()}
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        background: "transparent",
-                        border: "none",
-                        borderBottom: `1px solid ${c.text}`,
-                        outline: "none",
-                        color: c.text,
-                        padding: "0 2px",
-                        minWidth: 50,
-                        width: `${Math.max(editingSketchName.length, 1) + 2}ch`,
-                        fontFamily: FONT,
-                      }}
-                    />
-                  ) : (
-                    <span
-                      onClick={(e) => {
-                        if (isActive) {
-                          e.stopPropagation();
-                          startRenameSketch(sketch.id);
-                        }
-                      }}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        startRenameSketch(sketch.id);
-                      }}
-                      title="Click or double-click to rename"
-                      style={{
-                        fontSize: 11,
-                        fontWeight: isActive ? 600 : 500,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        flex: 1,
-                        borderBottom: isActive ? `1px solid ${isDark ? "rgba(255, 255, 255, 0.2)" : "rgba(0, 0, 0, 0.2)"}` : "1px solid transparent",
-                      }}
-                    >
-                      {sketch.name}
-                    </span>
-                  )}
-
-                  {isActive && !isEditingThis && (
-                    <span
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: 2,
-                        background: c.green,
-                        flexShrink: 0,
-                      }}
-                    />
-                  )}
-
-                  {/* Close cross mark to exit or cut tab */}
-                  <button
-                    type="button"
-                    onClick={(e) => closeTab(sketch.id, e)}
-                    title={`Close ${sketch.name}`}
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: 3,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      border: 0,
-                      background: "transparent",
-                      color: isActive ? c.text : c.muted,
-                      cursor: "pointer",
-                      padding: 0,
-                      marginLeft: 2,
-                      flexShrink: 0,
-                      opacity: isActive ? 0.75 : 0.45,
-                      transition: "all 0.12s ease",
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.opacity = "1";
-                      e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.opacity = isActive ? "0.75" : "0.45";
-                      e.currentTarget.style.background = "transparent";
-                    }}
-                  >
-                    <X size={12} strokeWidth={2.2} />
-                  </button>
-                </div>
-              );
-            })}
-
-            {/* Quick '+' button to open new tab like VS Code */}
-            <button
-              type="button"
-              onClick={createSketch}
-              title="New File / Tab"
-              style={{
-                width: 24,
-                height: 24,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                border: 0,
-                background: "transparent",
-                color: c.muted,
-                cursor: "pointer",
-                borderRadius: 3,
-                marginLeft: 4,
-                marginRight: 8,
-                flexShrink: 0,
-                transition: "all 0.12s ease",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = c.text;
-                e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.06)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = c.muted;
-                e.currentTarget.style.background = "transparent";
-              }}
-            >
-              <Plus size={14} />
-            </button>
+        {/* Develop Sidebar */}
+        <aside style={{ width: leftPanelWidth, minWidth: 180, maxWidth: 420, flex: `0 0 ${leftPanelWidth}px`, display: "flex", flexDirection: "column", borderRight: `1px solid ${c.line}`, background: c.panel, minHeight: 0 }}>
+          <div style={{ height: 42, flex: "0 0 42px", display: "flex", alignItems: "center", padding: "0 12px", borderBottom: `1px solid ${c.line}` }}>
+            <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".06em" }}>DEVELOP</span>
           </div>
-
-          {/* Right Status + Board Selector */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 12px", flexShrink: 0 }}>
-            {boards.length > 0 && (
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10, color: c.muted }}>
-                <span>Board</span>
-                <select
-                  aria-label="Target Astronics Alpha Board"
-                  value={activeBoardId ?? boards[0]?.id ?? ""}
-                  onChange={(e) => onSelectBoard?.(e.target.value)}
-                  style={{
-                    height: 22,
-                    border: `1px solid ${c.line}`,
-                    borderRadius: 4,
-                    background: c.editor,
-                    color: c.text,
-                    font: `10.5px ${MONO}`,
-                    padding: "0 6px",
-                    outline: "none",
-                  }}
-                >
-                  {boards.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.id} ({b.name})
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <div data-tour="develop-sketches" style={{ padding: "13px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={sectionLabel}>SKETCHES</span><IconButton title="New sketch" onClick={createSketch}><Plus size={13} /></IconButton></div>
+          <div data-tour="develop-sketches" style={{ padding: "0 7px 10px" }}>
+            {sketches.length === 0 ? (
+              <div style={{ padding: "8px 7px", fontSize: 11, color: c.muted, fontStyle: "italic" }}>No sketches open</div>
+            ) : (
+              sketches.map(sketch => <div key={sketch.id} onClick={() => selectSketch(sketch)} style={{ height: 29, display: "flex", alignItems: "center", gap: 7, padding: "0 7px", marginBottom: 2, cursor: "pointer", border: `1px solid ${activeId === sketch.id ? c.line : "transparent"}`, borderRadius: 2, background: activeId === sketch.id ? c.activeItem : "transparent", color: c.text }}>
+                <Pencil size={12} color={activeId === sketch.id ? c.green : c.muted} /><span style={{ flex: 1, fontSize: 11, fontWeight: activeId === sketch.id ? 700 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sketch.name}</span>
+                <IconButton title="Rename sketch" onClick={e => { e.stopPropagation(); startRenameSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Pencil size={12} /></IconButton>
+                <IconButton title="Delete sketch" onClick={e => { e.stopPropagation(); deleteSketch(sketch.id); }} style={{ width: 22, height: 22, border: "none", background: "transparent" }}><Trash2 size={12} /></IconButton>
+                {activeId === sketch.id && <span style={{ width: 6, height: 6, borderRadius: 2, background: c.green }} />}
+              </div>)
             )}
-            <span style={{ ...smallText, marginLeft: 4 }}>{compiling ? "Verifying…" : savedAt}</span>
           </div>
-        </div>
-        {openSketches.length === 0 ? (
-          <div
-            data-tour="develop-editor"
-            style={{
-              flex: "1 1 auto",
-              minHeight: 120,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              background: c.editor,
-              color: c.muted,
-              gap: 12,
-              userSelect: "none",
-            }}
-          >
-            <FileCode2 size={40} strokeWidth={1.5} style={{ opacity: 0.35 }} />
-            <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: c.text, marginBottom: 4 }}>
-                {sketches.length === 0 ? "No sketches available" : "No open tabs"}
-              </div>
-              <div style={{ fontSize: 11, color: c.muted }}>
-                {sketches.length === 0
-                  ? "Create a new sketch or choose a template from the sidebar"
-                  : "Select a sketch from the SKETCHES sidebar to open, or click '+' to create a new file"}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={createSketch}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "6px 14px",
-                background: isDark ? "#222222" : "#e9e1d5",
-                border: `1px solid ${c.line}`,
-                borderRadius: 4,
-                color: c.text,
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              <Plus size={13} />
-              New Sketch
-            </button>
+          <div data-tour="develop-templates" style={{ padding: "2px 12px 7px" }}><span style={sectionLabel}>TEMPLATES</span></div>
+          <div data-tour="develop-templates" style={{ padding: "0 7px", overflowY: "auto" }}>
+            {TEMPLATES.map(template => <button key={template.id} onClick={() => chooseTemplate(template)} style={{ width: "100%", height: 25, display: "flex", alignItems: "center", gap: 7, border: 0, background: "transparent", padding: "0 10px", color: c.text, textAlign: "left", cursor: "pointer", font: `500 11px ${FONT}` }}><FileCode2 size={13} color={c.muted} /><span style={{ flex: 1 }}>{template.title}</span><span style={{ fontSize: 10.5, color: c.muted, whiteSpace: "nowrap" }}>{template.meta}</span></button>)}
           </div>
-        ) : (
-          <div data-tour="develop-editor" style={{ flex: "1 1 auto", minHeight: 120, position: "relative", display: "flex", overflow: "hidden", background: c.editor }}>
-            <div
-              ref={gutterRef}
-              onWheel={(e) => {
-                if (editorRef.current) {
-                  editorRef.current.scrollTop += e.deltaY;
-                  syncScroll();
-                }
-              }}
-              style={{
-                width: 54,
-                flex: "0 0 54px",
-                overflow: "hidden",
-                paddingTop: 5,
-                paddingBottom: 40,
-                background: c.gutter,
-                borderRight: `1px solid ${c.line}`,
-                textAlign: "right",
-                color: c.muted,
-                font: `12px/20px ${MONO}`,
-                userSelect: "none",
-                boxSizing: "border-box",
-              }}
-            >
-              {tokens.map((_, i) => (
-                <div key={i} style={{ height: 20, lineHeight: "20px", paddingRight: 9 }}>
-                  {i + 1}
-                </div>
-              ))}
-            </div>
-            <div style={{ flex: 1, minWidth: 0, position: "relative", overflow: "hidden" }}>
-              <pre
-                ref={preRef}
-                aria-hidden="true"
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  margin: 0,
-                  padding: "5px 12px 40px",
-                  overflow: "hidden",
-                  pointerEvents: "none",
-                  whiteSpace: "pre",
-                  tabSize: 2,
-                  font: `12px/20px ${MONO}`,
-                  lineHeight: "20px",
-                  color: c.code,
-                  boxSizing: "border-box",
-                }}
-              >
-                {tokens.map((line, i) => (
-                  <div key={i} style={{ height: 20, lineHeight: "20px" }}>
-                    <SyntaxLine tokens={line} />
-                  </div>
-                ))}
-              </pre>
-              <textarea
-                ref={editorRef}
-                wrap="off"
-                value={activeCode}
-                onChange={(e) => updateActiveCode(e.target.value)}
-                onScroll={syncScroll}
-                onKeyDown={handleEditorKey}
-                spellCheck={false}
-                aria-label="Arduino code editor"
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  width: "100%",
-                  height: "100%",
-                  resize: "none",
-                  border: 0,
-                  outline: 0,
-                  padding: "5px 12px 40px",
-                  margin: 0,
-                  overflow: "auto",
-                  whiteSpace: "pre",
-                  tabSize: 2,
-                  background: "transparent",
-                  color: "transparent",
-                  caretColor: c.text,
-                  font: `12px/20px ${MONO}`,
-                  lineHeight: "20px",
-                  WebkitTextFillColor: "transparent",
-                  boxSizing: "border-box",
-                }}
-              />
-            </div>
+          <div style={{ marginTop: "auto", borderTop: `1px solid ${c.line}` }}>
+            <button onClick={() => setShowOutline(v => !v)} style={{ width: "100%", height: 32, border: 0, borderBottom: `1px solid ${c.line}`, background: "transparent", display: "flex", alignItems: "center", gap: 7, padding: "0 12px", textAlign: "left", color: c.text, cursor: "pointer", font: `600 10px ${FONT}` }}>{showOutline ? <ChevronDown size={13} /> : <ChevronRight size={13} />} OUTLINE</button>
+            {showOutline && <div style={{ padding: "7px 22px", ...smallText }}> {activeCode.includes("setup") && <div>setup()</div>}{activeCode.includes("loop") && <div>loop()</div>}</div>}
+            <button onClick={() => setShowTimeline(v => !v)} style={{ width: "100%", height: 32, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: 7, padding: "0 12px", textAlign: "left", color: c.text, cursor: "pointer", font: `600 10px ${FONT}` }}>{showTimeline ? <ChevronDown size={13} /> : <ChevronRight size={13} />} TIMELINE</button>
+            {showTimeline && <div style={{ padding: "7px 22px", ...smallText }}>{active?.savedAt || savedAt}</div>}
           </div>
-        )}
+        </aside>
 
-        {/* Draggable Console Handle (Slide Up or Down) */}
+        {/* Draggable Divider for Left Sidebar */}
         <div
-          onPointerDown={handleBottomResizeStart}
-          className="w-full h-2.5 -mt-1 cursor-row-resize flex items-center justify-center group select-none relative z-30 flex-shrink-0"
-          aria-label="Drag up or down to resize bottom console"
-        >
-          <div className={`w-12 h-1 rounded-sm transition-all duration-150 ${isDark ? "bg-white/20 group-hover:bg-white/50 group-hover:w-16" : "bg-black/20 group-hover:bg-black/50 group-hover:w-16"}`} />
-        </div>
-
-        {/* Bottom console */}
-        <section data-tour="develop-console" style={{ height: isBottomCollapsed ? 35 : bottomHeight, minHeight: isBottomCollapsed ? 35 : 90, maxHeight: "80%", flex: "0 0 auto", display: "flex", flexDirection: "column", borderTop: `1px solid ${c.line}`, background: c.bottomBg, overflow: "hidden" }}>
-          <div style={{ height: 35, flex: "0 0 35px", display: "flex", alignItems: "center", gap: 16, padding: "0 14px", borderBottom: isBottomCollapsed ? "none" : `1px solid ${c.line}` }}>
-            {([["serial", Activity, "Serial Monitor"], ["scope", Activity, "Serial Plotter"]] as const).map(([id, Icon, label]) => (
-              <button
-                key={id}
-                data-tour={`develop-tab-${id}`}
-                data-active={activeTab === id}
-                onClick={() => { setActiveTab(id); setIsBottomCollapsed(false); }}
-                style={{ height: "100%", display: "inline-flex", alignItems: "center", gap: 5, border: 0, borderBottom: activeTab === id ? `2px solid ${c.green}` : "2px solid transparent", background: "transparent", color: activeTab === id ? c.text : c.muted, font: `600 10px ${FONT}`, cursor: "pointer", padding: "0 1px" }}
-              >
-                <Icon size={13} />{label}
-              </button>
-            ))}
-
-            {/* The three buttons matching media_1794079678399_baecc32b.png */}
-            <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }} className={isDark ? "text-gray-400" : "text-[#785c47]"}>
-              {/* 1. Open Half Height */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBottomCollapsed(false);
-                  setBottomHeight(240);
-                }}
-                className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
-                aria-label="Open half height"
-                title="Half height (240px)"
-              >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="2" y="2" width="12" height="12" rx="1.5" />
-                  <line x1="2" y1="9" x2="14" y2="9" />
-                  <rect x="3" y="10" width="10" height="3" fill="currentColor" fillOpacity="0.3" stroke="none" />
-                </svg>
-              </button>
-
-              {/* 2. Maximize / Full height */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBottomCollapsed(false);
-                  setBottomHeight(prev => prev > 380 ? 190 : 480);
-                }}
-                className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
-                aria-label={bottomHeight > 380 ? "Restore height" : "Maximize height"}
-                title={bottomHeight > 380 ? "Restore height" : "Maximize height"}
-              >
-                {bottomHeight > 380 ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              </button>
-
-              {/* 3. Toggle Open / Close */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBottomCollapsed(prev => !prev);
-                }}
-                className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
-                aria-label={isBottomCollapsed ? "Open console" : "Close console"}
-                title={isBottomCollapsed ? "Open console" : "Close console"}
-              >
-                {isBottomCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </button>
-            </div>
-          </div>
-          {!isBottomCollapsed && activeTab === "serial" && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}><div data-tour="develop-baud" style={{ padding: "5px 14px", display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${c.line}` }}><span style={smallText}>Baud rate</span><select value={baudRate} onChange={e => setBaudRate(e.target.value)} style={{ border: `1px solid ${c.line}`, borderRadius: 2, background: c.editor, padding: "2px 5px", color: c.text, font: `10px ${FONT}` }}>{["9600", "19200", "38400", "57600", "115200"].map(v => <option key={v}>{v}</option>)}</select><button onClick={onClearSerial} style={{ marginLeft: "auto", border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear</button></div><div style={{ flex: 1, overflow: "auto", padding: "8px 14px", font: `11px/18px ${MONO}`, color: c.text }}>{serialLogs.map((line, i) => <div key={i}>{line}</div>)}<div ref={serialEndRef} /></div><form data-tour="develop-serial-input" onSubmit={sendSerial} style={{ display: "flex", gap: 6, padding: "6px 14px", borderTop: `1px solid ${c.line}` }}><input value={serialInput} onChange={e => setSerialInput(e.target.value)} placeholder="Send command to MCU…" style={{ flex: 1, minWidth: 0, height: 25, border: `1px solid ${c.line}`, background: c.editor, padding: "0 7px", font: `11px ${MONO}`, outline: "none", color: c.text }} /><ActionButton tone="neutral" type="submit">Send</ActionButton></form></div>}
-          {!isBottomCollapsed && activeTab === "scope" && (
-            <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-              <OscilloscopeView
-                pinStates={pinStates}
-                pwmValues={pwmValues}
-                isSimulating={isSimulating}
-                hasBoard={hasBoard}
-                wiredPins={wiredPins}
-                activeSketchPins={activeSketchPins}
-                isDark={isDark}
-              />
-            </div>
-          )}
-        </section>
-      </main>
-
-      {/* Draggable Divider for Right Assistant Panel */}
-      {rightOpen && (
-        <div
-          onPointerDown={handleRightResizeStart}
-          className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark
-            ? "bg-[#121212] border-l border-[#262626] hover:bg-[#2a2a2a] active:bg-[#333333]"
-            : "bg-[#FBF9F5] border-l border-[#D9D0C2] hover:bg-[#c9b7a4] active:bg-[#967d67]"
-          }`}
-          aria-label="Drag sideways to resize Astronia assistant panel"
+          onPointerDown={handleLeftResizeStart}
+          className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark ? "hover:bg-[#383838] active:bg-[#4a4a4a]" : "hover:bg-[#c9b7a4] active:bg-[#967d67]"}`}
+          aria-label="Drag sideways to resize left panel"
         >
           <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
         </div>
-      )}
 
-      {/* Astronia assistant */}
-      {rightOpen && <aside data-tour="develop-ai" style={{ width: rightPanelWidth, flex: `0 0 ${rightPanelWidth}px`, minWidth: 280, maxWidth: 540, display: "flex", flexDirection: "column", minHeight: 0, borderLeft: `1px solid ${c.line}`, background: c.panel }}>
-        <div style={{ height: 43, flex: "0 0 43px", display: "flex", alignItems: "center", gap: 8, padding: "0 11px", borderBottom: `1px solid ${c.line}` }}><strong style={{ fontSize: 11, letterSpacing: ".03em", flex: 1, color: c.text }}>ASTRONIA AI ASSISTANT</strong><span style={{ font: `10px ${MONO}`, color: c.green, border: `1px solid ${c.line}`, borderRadius: 4, padding: "3px 5px", background: c.badgeBg }}>{GEMINI_MODEL_CONFIG.primaryModel}</span>{onToggleRightPanel && <IconButton title="Close assistant" onClick={onToggleRightPanel} style={{ border: 0, background: "transparent" }}><X size={14} /></IconButton>}</div>
-        <div data-tour="develop-ai-modes" style={{ display: "flex", padding: "9px 10px 0", gap: 0 }}><button onClick={() => setMode("generate")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, background: mode === "generate" ? c.green : c.tabInactive, color: mode === "generate" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "3px 0 0 3px" }}>Generate</button><button onClick={() => setMode("fix")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, borderLeft: 0, background: mode === "fix" ? c.green : c.tabInactive, color: mode === "fix" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "0 3px 3px 0" }}>Fix Diagnostics</button></div>
-        <div data-tour="develop-ai-prompt" style={{ padding: "12px 11px 12px", display: "flex", flexDirection: "column", gap: 6 }}><div style={sectionLabel}>PROMPT</div><div style={{ position: "relative" }}><textarea id="astronia-prompt" value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.shiftKey) {
-              redoCode();
-            } else {
-              undoCode();
-            }
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
-            e.preventDefault();
-            e.stopPropagation();
-            redoCode();
-            return;
-          }
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            if (!aiBusy && (mode !== "generate" || prompt.trim())) {
-              void runAi(mode);
-            }
-            return;
-          }
-          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-            e.preventDefault();
-            if (!aiBusy && (mode !== "generate" || prompt.trim())) {
-              void runAi(mode);
-            }
-            return;
-          }
-        }} placeholder={mode === "fix" ? "Describe the issue or let Astronia inspect compiler diagnostics…" : "Ask Astronia to generate code, explain a sketch, or add hardware support…"} style={{ display: "block", width: "100%", height: 260, resize: "none", boxSizing: "border-box", border: `1px solid ${c.line}`, borderRadius: 3, background: c.editor, color: c.text, outline: "none", padding: "10px 34px 10px 9px", font: `11px/17px ${FONT}` }} />{aiBusy ? (
-          <button
-            type="button"
-            onClick={handleStopAi}
-            title="Stop generation"
-            aria-label="Stop generation"
-            style={{ position: "absolute", right: 6, bottom: 6, height: 26, padding: "0 8px", border: `1px solid ${isDark ? "#ef4444" : "#b91c1c"}`, borderRadius: 4, background: isDark ? "#2a1215" : "#fef2f2", color: isDark ? "#fca5a5" : "#b91c1c", display: "inline-flex", alignItems: "center", gap: 4, font: `600 10px ${FONT}`, cursor: "pointer" }}
-          >
-            <Square size={10} fill="currentColor" />
-            <span>Stop</span>
-          </button>
-        ) : (
-          <button onClick={() => void runAi(mode)} disabled={mode === "generate" && !prompt.trim()} title={mode === "fix" ? "Fix diagnostics" : "Generate code"} style={{ position: "absolute", right: 6, bottom: 6, width: 27, height: 26, border: `1px solid ${c.line}`, borderRadius: 4, background: c.green, color: "white", display: "grid", placeItems: "center", cursor: mode === "generate" && !prompt.trim() ? "not-allowed" : "pointer", opacity: mode === "generate" && !prompt.trim() ? 0.5 : 1 }}>
-            <Send size={13} />
-          </button>
-        )}</div><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", ...smallText }}><span>Enter to send · Shift+Enter for newline</span><button onClick={() => setPrompt("")} style={{ border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear prompt</button></div></div>
-        <div data-tour="develop-ai-output" style={{ flex: "1 1 auto", minHeight: 90, display: "flex", flexDirection: "column", borderTop: `1px solid ${c.line}`, marginTop: 1 }}>
-          <div style={{ height: 37, flex: "0 0 37px", display: "flex", alignItems: "center", padding: "0 11px", gap: 7 }}><strong style={{ fontSize: 11, flex: 1, color: c.text }}>{(aiResult ? aiResult.kind : mode) === "generate" ? "Generated Code" : "Suggested Changes"}</strong>{aiBusy && <span style={{ ...smallText, display: "inline-flex", alignItems: "center", gap: 4, color: c.green }}><Loader2 size={11} className="animate-spin" />Streaming...</span>}{aiResult && <span style={smallText}>{diff.filter(d => d.kind === "add").length} additions · {diff.filter(d => d.kind === "remove").length} removals</span>}<IconButton title="Copy generated code" disabled={!aiResult} onClick={() => { if (aiResult) void navigator.clipboard?.writeText(aiResult.code); }}><Copy size={13} /></IconButton></div>
-          {aiError ? (
-            <div style={{ padding: 14, background: isDark ? "#201212" : "#fdf2f2", border: `1px solid ${isDark ? "#502020" : "#f5c2c2"}`, borderRadius: 6, margin: "8px 10px", color: isDark ? "#fca5a5" : "#b91c1c", fontSize: 11 }}>
-              <div style={{ fontWeight: 700, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-                <AlertCircle size={14} className="text-amber-500" />
-                <span>{isGeminiApiKeyError(aiError) ? "Gemini API Key Required" : "Astronia AI Error"}</span>
+        {/* Editor and console */}
+        <main style={{ flex: "1 1 auto", minWidth: 360, display: "flex", flexDirection: "column", minHeight: 0, background: c.editor }}>
+          {/* VS Code Editor Tabs Bar */}
+          <div data-tour="develop-editor-tabs" style={{ height: 35, flex: "0 0 35px", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: `1px solid ${c.line}`, background: c.panel, overflow: "hidden" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                height: "100%",
+                flex: "1 1 auto",
+                minWidth: 0,
+                overflowX: "auto",
+                overflowY: "hidden",
+              }}
+              className="orbit-editor-tabs-scroll"
+            >
+              {openSketches.map((sketch) => {
+                const isActive = sketch.id === (active?.id ?? activeId);
+                const isEditingThis = editingSketchId === sketch.id;
+                return (
+                  <div
+                    key={sketch.id}
+                    onClick={() => selectSketch(sketch)}
+                    title={isEditingThis ? undefined : `Click to switch, pencil to rename ${sketch.name}`}
+                    style={{
+                      height: "100%",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "0 8px 0 10px",
+                      borderRight: `1px solid ${c.line}`,
+                      borderTop: isActive ? `2px solid ${c.green}` : "2px solid transparent",
+                      background: isActive ? c.editor : c.tabInactive,
+                      color: isActive ? c.text : c.muted,
+                      cursor: isEditingThis ? "text" : "pointer",
+                      userSelect: "none",
+                      flexShrink: 0,
+                      maxWidth: 240,
+                      minWidth: 90,
+                      transition: "all 0.12s ease",
+                    }}
+                  >
+                    {/* Pencil symbol (replaces FileCode2 symbol) */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectSketch(sketch);
+                        startRenameSketch(sketch.id);
+                      }}
+                      title="Rename code file"
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        padding: "2px",
+                        borderRadius: 3,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: isActive ? c.green : c.muted,
+                        flexShrink: 0,
+                        opacity: isActive ? 0.95 : 0.6,
+                        transition: "opacity 0.12s ease, background 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.opacity = "1";
+                        e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.06)";
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.opacity = isActive ? "0.95" : "0.6";
+                        e.currentTarget.style.background = "transparent";
+                      }}
+                    >
+                      <Pencil size={12} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                    </button>
+
+                    {/* Code File Title (Inline editable in real time similar to project title) */}
+                    {isEditingThis ? (
+                      <input
+                        type="text"
+                        value={editingSketchName}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditingSketchName(val);
+                          // Real-time update across tabs and workspace
+                          setSketches((prev) =>
+                            prev.map((s) => (s.id === sketch.id ? { ...s, name: val } : s))
+                          );
+                        }}
+                        onBlur={() => commitSketchRename(sketch.id, editingSketchName)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") {
+                            commitSketchRename(sketch.id, editingSketchName);
+                          } else if (e.key === "Escape") {
+                            cancelSketchRename(sketch.id);
+                          }
+                        }}
+                        onKeyUp={(e) => e.stopPropagation()}
+                        onKeyPress={(e) => e.stopPropagation()}
+                        autoFocus
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          background: "transparent",
+                          border: "none",
+                          borderBottom: `1px solid ${c.text}`,
+                          outline: "none",
+                          color: c.text,
+                          padding: "0 2px",
+                          minWidth: 50,
+                          width: `${Math.max(editingSketchName.length, 1) + 2}ch`,
+                          fontFamily: FONT,
+                        }}
+                      />
+                    ) : (
+                      <span
+                        onClick={(e) => {
+                          if (isActive) {
+                            e.stopPropagation();
+                            startRenameSketch(sketch.id);
+                          }
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          startRenameSketch(sketch.id);
+                        }}
+                        title="Click or double-click to rename"
+                        style={{
+                          fontSize: 11,
+                          fontWeight: isActive ? 600 : 500,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          flex: 1,
+                          borderBottom: isActive ? `1px solid ${isDark ? "rgba(255, 255, 255, 0.2)" : "rgba(0, 0, 0, 0.2)"}` : "1px solid transparent",
+                        }}
+                      >
+                        {sketch.name}
+                      </span>
+                    )}
+
+                    {isActive && !isEditingThis && (
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: 2,
+                          background: c.green,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+
+                    {/* Close cross mark to exit or cut tab */}
+                    <button
+                      type="button"
+                      onClick={(e) => closeTab(sketch.id, e)}
+                      title={`Close ${sketch.name}`}
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: 3,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        border: 0,
+                        background: "transparent",
+                        color: isActive ? c.text : c.muted,
+                        cursor: "pointer",
+                        padding: 0,
+                        marginLeft: 2,
+                        flexShrink: 0,
+                        opacity: isActive ? 0.75 : 0.45,
+                        transition: "all 0.12s ease",
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.opacity = "1";
+                        e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)";
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.opacity = isActive ? "0.75" : "0.45";
+                        e.currentTarget.style.background = "transparent";
+                      }}
+                    >
+                      <X size={12} strokeWidth={2.2} />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* Quick '+' button to open new tab like VS Code */}
+              <button
+                type="button"
+                onClick={createSketch}
+                title="New File / Tab"
+                style={{
+                  width: 24,
+                  height: 24,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  border: 0,
+                  background: "transparent",
+                  color: c.muted,
+                  cursor: "pointer",
+                  borderRadius: 3,
+                  marginLeft: 4,
+                  marginRight: 8,
+                  flexShrink: 0,
+                  transition: "all 0.12s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.color = c.text;
+                  e.currentTarget.style.background = isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.06)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.color = c.muted;
+                  e.currentTarget.style.background = "transparent";
+                }}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+
+            {/* Right Status + Board Selector */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 12px", flexShrink: 0 }}>
+              {boards.length > 0 && (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 10, color: c.muted }}>
+                  <span>Board</span>
+                  <select
+                    aria-label="Target Astronics Alpha Board"
+                    value={activeBoardId ?? boards[0]?.id ?? ""}
+                    onChange={(e) => onSelectBoard?.(e.target.value)}
+                    style={{
+                      height: 22,
+                      border: `1px solid ${c.line}`,
+                      borderRadius: 4,
+                      background: c.editor,
+                      color: c.text,
+                      font: `10.5px ${MONO}`,
+                      padding: "0 6px",
+                      outline: "none",
+                    }}
+                  >
+                    {boards.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.id} ({b.name})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <span style={{ ...smallText, marginLeft: 4 }}>{compiling ? "Verifying…" : savedAt}</span>
+            </div>
+          </div>
+          {openSketches.length === 0 ? (
+            <div
+              data-tour="develop-editor"
+              style={{
+                flex: "1 1 auto",
+                minHeight: 120,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                background: c.editor,
+                color: c.muted,
+                gap: 12,
+                userSelect: "none",
+              }}
+            >
+              <FileCode2 size={40} strokeWidth={1.5} style={{ opacity: 0.35 }} />
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: c.text, marginBottom: 4 }}>
+                  {sketches.length === 0 ? "No sketches available" : "No open tabs"}
+                </div>
+                <div style={{ fontSize: 11, color: c.muted }}>
+                  {sketches.length === 0
+                    ? "Create a new sketch or choose a template from the sidebar"
+                    : "Select a sketch from the SKETCHES sidebar to open, or click '+' to create a new file"}
+                </div>
               </div>
-              <div style={{ lineHeight: 1.45, marginBottom: 10 }}>{formatGeminiErrorMessage(aiError)}</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {isGeminiApiKeyError(aiError) && (
+              <button
+                type="button"
+                onClick={createSketch}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "6px 14px",
+                  background: isDark ? "#222222" : "#e9e1d5",
+                  border: `1px solid ${c.line}`,
+                  borderRadius: 4,
+                  color: c.text,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                <Plus size={13} />
+                New Sketch
+              </button>
+            </div>
+          ) : (
+            <div data-tour="develop-editor" style={{ flex: "1 1 auto", minHeight: 120, position: "relative", display: "flex", overflow: "hidden", background: c.editor }}>
+              <div
+                ref={gutterRef}
+                onWheel={(e) => {
+                  if (editorRef.current) {
+                    editorRef.current.scrollTop += e.deltaY;
+                    syncScroll();
+                  }
+                }}
+                style={{
+                  width: 54,
+                  flex: "0 0 54px",
+                  overflow: "hidden",
+                  paddingTop: 5,
+                  paddingBottom: 40,
+                  background: c.gutter,
+                  borderRight: `1px solid ${c.line}`,
+                  textAlign: "right",
+                  color: c.muted,
+                  font: `12px/20px ${MONO}`,
+                  userSelect: "none",
+                  boxSizing: "border-box",
+                }}
+              >
+                {tokens.map((_, i) => (
+                  <div key={i} style={{ height: 20, lineHeight: "20px", paddingRight: 9 }}>
+                    {i + 1}
+                  </div>
+                ))}
+              </div>
+              <div style={{ flex: 1, minWidth: 0, position: "relative", overflow: "hidden" }}>
+                <pre
+                  ref={preRef}
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    margin: 0,
+                    padding: "5px 12px 40px",
+                    overflow: "hidden",
+                    pointerEvents: "none",
+                    whiteSpace: "pre",
+                    tabSize: 2,
+                    font: `12px/20px ${MONO}`,
+                    lineHeight: "20px",
+                    color: c.code,
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {tokens.map((line, i) => (
+                    <div key={i} style={{ height: 20, lineHeight: "20px" }}>
+                      <SyntaxLine tokens={line} />
+                    </div>
+                  ))}
+                </pre>
+                <textarea
+                  ref={editorRef}
+                  wrap="off"
+                  value={activeCode}
+                  onChange={(e) => updateActiveCode(e.target.value)}
+                  onScroll={syncScroll}
+                  onKeyDown={handleEditorKey}
+                  spellCheck={false}
+                  aria-label="Arduino code editor"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    resize: "none",
+                    border: 0,
+                    outline: 0,
+                    padding: "5px 12px 40px",
+                    margin: 0,
+                    overflow: "auto",
+                    whiteSpace: "pre",
+                    tabSize: 2,
+                    background: "transparent",
+                    color: "transparent",
+                    caretColor: c.text,
+                    font: `12px/20px ${MONO}`,
+                    lineHeight: "20px",
+                    WebkitTextFillColor: "transparent",
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Draggable Console Handle (Slide Up or Down) */}
+          <div
+            onPointerDown={handleBottomResizeStart}
+            className="w-full h-2.5 -mt-1 cursor-row-resize flex items-center justify-center group select-none relative z-30 flex-shrink-0"
+            aria-label="Drag up or down to resize bottom console"
+          >
+            <div className={`w-12 h-1 rounded-sm transition-all duration-150 ${isDark ? "bg-white/20 group-hover:bg-white/50 group-hover:w-16" : "bg-black/20 group-hover:bg-black/50 group-hover:w-16"}`} />
+          </div>
+
+          {/* Bottom console */}
+          <section data-tour="develop-console" style={{ height: isBottomCollapsed ? 35 : bottomHeight, minHeight: isBottomCollapsed ? 35 : 90, maxHeight: "80%", flex: "0 0 auto", display: "flex", flexDirection: "column", borderTop: `1px solid ${c.line}`, background: c.bottomBg, overflow: "hidden" }}>
+            <div style={{ height: 35, flex: "0 0 35px", display: "flex", alignItems: "center", gap: 16, padding: "0 14px", borderBottom: isBottomCollapsed ? "none" : `1px solid ${c.line}` }}>
+              {([["serial", Activity, "Serial Monitor"], ["scope", Activity, "Serial Plotter"]] as const).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  data-tour={`develop-tab-${id}`}
+                  data-active={activeTab === id}
+                  onClick={() => { setActiveTab(id); setIsBottomCollapsed(false); }}
+                  style={{ height: "100%", display: "inline-flex", alignItems: "center", gap: 5, border: 0, borderBottom: activeTab === id ? `2px solid ${c.green}` : "2px solid transparent", background: "transparent", color: activeTab === id ? c.text : c.muted, font: `600 10px ${FONT}`, cursor: "pointer", padding: "0 1px" }}
+                >
+                  <Icon size={13} />{label}
+                </button>
+              ))}
+
+              {/* The three buttons matching media_1794079678399_baecc32b.png */}
+              <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }} className={isDark ? "text-gray-400" : "text-[#785c47]"}>
+                {/* 1. Open Half Height */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBottomCollapsed(false);
+                    setBottomHeight(240);
+                  }}
+                  className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
+                  aria-label="Open half height"
+                  title="Half height (240px)"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="2" y="2" width="12" height="12" rx="1.5" />
+                    <line x1="2" y1="9" x2="14" y2="9" />
+                    <rect x="3" y="10" width="10" height="3" fill="currentColor" fillOpacity="0.3" stroke="none" />
+                  </svg>
+                </button>
+
+                {/* 2. Maximize / Full height */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBottomCollapsed(false);
+                    setBottomHeight(prev => prev > 380 ? 190 : 480);
+                  }}
+                  className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
+                  aria-label={bottomHeight > 380 ? "Restore height" : "Maximize height"}
+                  title={bottomHeight > 380 ? "Restore height" : "Maximize height"}
+                >
+                  {bottomHeight > 380 ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                </button>
+
+                {/* 3. Toggle Open / Close */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBottomCollapsed(prev => !prev);
+                  }}
+                  className={`p-1 transition cursor-pointer flex items-center justify-center bg-transparent border-none outline-none ${isDark ? "text-gray-400 hover:text-white" : "text-[#785c47] hover:text-[#2d1d14]"}`}
+                  aria-label={isBottomCollapsed ? "Open console" : "Close console"}
+                  title={isBottomCollapsed ? "Open console" : "Close console"}
+                >
+                  {isBottomCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              </div>
+            </div>
+            {!isBottomCollapsed && activeTab === "serial" && <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}><div data-tour="develop-baud" style={{ padding: "5px 14px", display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${c.line}` }}><span style={smallText}>Baud rate</span><select value={baudRate} onChange={e => setBaudRate(e.target.value)} style={{ border: `1px solid ${c.line}`, borderRadius: 2, background: c.editor, padding: "2px 5px", color: c.text, font: `10px ${FONT}` }}>{["9600", "19200", "38400", "57600", "115200"].map(v => <option key={v}>{v}</option>)}</select><button onClick={onClearSerial} style={{ marginLeft: "auto", border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear</button></div><div style={{ flex: 1, overflow: "auto", padding: "8px 14px", font: `11px/18px ${MONO}`, color: c.text }}>{serialLogs.map((line, i) => <div key={i}>{line}</div>)}<div ref={serialEndRef} /></div><form data-tour="develop-serial-input" onSubmit={sendSerial} style={{ display: "flex", gap: 6, padding: "6px 14px", borderTop: `1px solid ${c.line}` }}><input value={serialInput} onChange={e => setSerialInput(e.target.value)} placeholder="Send command to MCU…" style={{ flex: 1, minWidth: 0, height: 25, border: `1px solid ${c.line}`, background: c.editor, padding: "0 7px", font: `11px ${MONO}`, outline: "none", color: c.text }} /><ActionButton tone="neutral" type="submit">Send</ActionButton></form></div>}
+            {!isBottomCollapsed && activeTab === "scope" && (
+              <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+                <OscilloscopeView
+                  pinStates={pinStates}
+                  pwmValues={pwmValues}
+                  isSimulating={isSimulating}
+                  hasBoard={hasBoard}
+                  wiredPins={wiredPins}
+                  activeSketchPins={activeSketchPins}
+                  isDark={isDark}
+                />
+              </div>
+            )}
+          </section>
+        </main>
+
+        {/* Draggable Divider for Right Assistant Panel */}
+        {rightOpen && (
+          <div
+            onPointerDown={handleRightResizeStart}
+            className={`w-1.5 h-full cursor-col-resize transition-colors relative z-40 flex-shrink-0 select-none flex items-center justify-center group ${isDark
+              ? "bg-[#121212] border-l border-[#262626] hover:bg-[#2a2a2a] active:bg-[#333333]"
+              : "bg-[#FBF9F5] border-l border-[#D9D0C2] hover:bg-[#c9b7a4] active:bg-[#967d67]"
+              }`}
+            aria-label="Drag sideways to resize Astronia assistant panel"
+          >
+            <div className={`w-0.5 h-7 rounded-sm transition-all ${isDark ? "bg-[#262626] group-hover:bg-[#4a4a4a] group-hover:h-12" : "bg-[#baa692] group-hover:bg-[#705642] group-hover:h-12"}`} />
+          </div>
+        )}
+
+        {/* Astronia assistant */}
+        {rightOpen && <aside data-tour="develop-ai" style={{ width: rightPanelWidth, flex: `0 0 ${rightPanelWidth}px`, minWidth: 280, maxWidth: 540, display: "flex", flexDirection: "column", minHeight: 0, borderLeft: `1px solid ${c.line}`, background: c.panel }}>
+          <div style={{ height: 43, flex: "0 0 43px", display: "flex", alignItems: "center", gap: 8, padding: "0 11px", borderBottom: `1px solid ${c.line}` }}><strong style={{ fontSize: 11, letterSpacing: ".03em", flex: 1, color: c.text }}>ASTRONIA AI ASSISTANT</strong><span style={{ font: `10px ${MONO}`, color: c.green, border: `1px solid ${c.line}`, borderRadius: 4, padding: "3px 5px", background: c.badgeBg }}>{GEMINI_MODEL_CONFIG.primaryModel}</span>{onToggleRightPanel && <IconButton title="Close assistant" onClick={onToggleRightPanel} style={{ border: 0, background: "transparent" }}><X size={14} /></IconButton>}</div>
+          <div data-tour="develop-ai-modes" style={{ display: "flex", padding: "9px 10px 0", gap: 0 }}><button onClick={() => setMode("generate")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, background: mode === "generate" ? c.green : c.tabInactive, color: mode === "generate" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "3px 0 0 3px" }}>Generate</button><button onClick={() => setMode("fix")} style={{ flex: 1, height: 31, border: `1px solid ${c.line}`, borderLeft: 0, background: mode === "fix" ? c.green : c.tabInactive, color: mode === "fix" ? "#FFFFFF" : c.text, font: `600 11px ${FONT}`, cursor: "pointer", borderRadius: "0 3px 3px 0" }}>Fix Diagnostics</button></div>
+          <div data-tour="develop-ai-prompt" style={{ padding: "12px 11px 12px", display: "flex", flexDirection: "column", gap: 6 }}><div style={sectionLabel}>PROMPT</div><div style={{ position: "relative" }}><textarea id="astronia-prompt" value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.shiftKey) {
+                redoCode();
+              } else {
+                undoCode();
+              }
+              return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+              e.preventDefault();
+              e.stopPropagation();
+              redoCode();
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (!aiBusy && (mode !== "generate" || prompt.trim())) {
+                void runAi(mode);
+              }
+              return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              if (!aiBusy && (mode !== "generate" || prompt.trim())) {
+                void runAi(mode);
+              }
+              return;
+            }
+          }} placeholder={mode === "fix" ? "Describe the issue or let Astronia inspect compiler diagnostics…" : "Ask Astronia to generate code, explain a sketch, or add hardware support…"} style={{ display: "block", width: "100%", height: 260, resize: "none", boxSizing: "border-box", border: `1px solid ${c.line}`, borderRadius: 3, background: c.editor, color: c.text, outline: "none", padding: "10px 34px 10px 9px", font: `11px/17px ${FONT}` }} />{aiBusy ? (
+            <button
+              type="button"
+              onClick={handleStopAi}
+              title="Stop generation"
+              aria-label="Stop generation"
+              style={{ position: "absolute", right: 6, bottom: 6, height: 26, padding: "0 8px", border: `1px solid ${isDark ? "#ef4444" : "#b91c1c"}`, borderRadius: 4, background: isDark ? "#2a1215" : "#fef2f2", color: isDark ? "#fca5a5" : "#b91c1c", display: "inline-flex", alignItems: "center", gap: 4, font: `600 10px ${FONT}`, cursor: "pointer" }}
+            >
+              <Square size={10} fill="currentColor" />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button onClick={() => void runAi(mode)} disabled={mode === "generate" && !prompt.trim()} title={mode === "fix" ? "Fix diagnostics" : "Generate code"} style={{ position: "absolute", right: 6, bottom: 6, width: 27, height: 26, border: `1px solid ${c.line}`, borderRadius: 4, background: c.green, color: "white", display: "grid", placeItems: "center", cursor: mode === "generate" && !prompt.trim() ? "not-allowed" : "pointer", opacity: mode === "generate" && !prompt.trim() ? 0.5 : 1 }}>
+              <Send size={13} />
+            </button>
+          )}</div><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", ...smallText }}><span>Enter to send · Shift+Enter for newline</span><button onClick={() => setPrompt("")} style={{ border: 0, background: "transparent", color: c.muted, cursor: "pointer", font: `10px ${FONT}` }}>Clear prompt</button></div></div>
+          <div data-tour="develop-ai-output" style={{ flex: "1 1 auto", minHeight: 90, display: "flex", flexDirection: "column", borderTop: `1px solid ${c.line}`, marginTop: 1 }}>
+            <div style={{ height: 37, flex: "0 0 37px", display: "flex", alignItems: "center", padding: "0 11px", gap: 7 }}><strong style={{ fontSize: 11, flex: 1, color: c.text }}>{(aiResult ? aiResult.kind : mode) === "generate" ? "Generated Code" : "Suggested Changes"}</strong>{aiBusy && <span style={{ ...smallText, display: "inline-flex", alignItems: "center", gap: 4, color: c.green }}><Loader2 size={11} className="animate-spin" />Streaming...</span>}{aiResult && <span style={smallText}>{diff.filter(d => d.kind === "add").length} additions · {diff.filter(d => d.kind === "remove").length} removals</span>}<IconButton title="Copy generated code" disabled={!aiResult} onClick={() => { if (aiResult) void navigator.clipboard?.writeText(aiResult.code); }}><Copy size={13} /></IconButton></div>
+            {aiError ? (
+              <div style={{ padding: 14, background: isDark ? "#201212" : "#fdf2f2", border: `1px solid ${isDark ? "#502020" : "#f5c2c2"}`, borderRadius: 6, margin: "8px 10px", color: isDark ? "#fca5a5" : "#b91c1c", fontSize: 11 }}>
+                <div style={{ fontWeight: 700, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                  <AlertCircle size={14} className="text-amber-500" />
+                  <span>{isGeminiApiKeyError(aiError) ? "Gemini API Key Required" : "Astronia AI Error"}</span>
+                </div>
+                <div style={{ lineHeight: 1.45, marginBottom: 10 }}>{formatGeminiErrorMessage(aiError)}</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {isGeminiApiKeyError(aiError) && (
+                    <a
+                      href="https://aistudio.google.com/app/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: isDark ? "#93c5fd" : "#1d4ed8",
+                        textDecoration: "underline",
+                        textUnderlineOffset: 3,
+                      }}
+                    >
+                      ↗ Generate Free API Key on Google AI Studio
+                    </a>
+                  )}
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {!isGeminiApiKeyError(aiError) && (
+                      <ActionButton
+                        tone="green"
+                        onClick={() => void runAi(mode)}
+                        style={{ height: 28, fontSize: 10 }}
+                      >
+                        Retry
+                      </ActionButton>
+                    )}
+                    <ActionButton
+                      tone={isGeminiApiKeyError(aiError) ? "green" : "neutral"}
+                      onClick={() => { setApiKeyDialog(true); setApiKeyDraft(settings.geminiApiKey || ""); }}
+                      style={{ height: 28, fontSize: 10 }}
+                    >
+                      {isGeminiApiKeyError(aiError) ? "Insert New Key" : "Change API Key"}
+                    </ActionButton>
+                    <ActionButton
+                      tone="neutral"
+                      onClick={() => setAiError(null)}
+                      style={{ height: 28, fontSize: 10 }}
+                    >
+                      Dismiss
+                    </ActionButton>
+                  </div>
+                </div>
+              </div>
+            ) : aiResult ? (
+              <>
+                <div style={{ flex: 1, minHeight: 0, overflow: "auto", margin: "0 10px", border: `1px solid ${c.line}`, background: c.editor, font: `10px/18px ${MONO}` }}>
+                  {diff.map((line, i) => (
+                    <div key={i} style={{ display: "grid", gridTemplateColumns: "30px 15px 1fr", minHeight: 19, background: line.kind === "add" ? c.diffAdd : line.kind === "remove" ? c.diffRemove : c.editor, color: line.kind === "remove" ? c.diffRemoveText : line.kind === "add" ? c.diffAddText : c.text }}>
+                      <span style={{ textAlign: "right", paddingRight: 5, color: c.muted, borderRight: `1px solid ${c.line}` }}>{line.kind === "remove" ? line.oldNo : line.newNo || ""}</span>
+                      <span style={{ textAlign: "center" }}>{line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}</span>
+                      <span style={{ whiteSpace: "pre", overflow: "hidden", paddingRight: 6 }}>{line.text || " "}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ padding: "6px 11px", color: c.muted, font: `10px/15px ${FONT}` }}>{aiResult.explanation}</div>
+                <div style={{ padding: "0 10px 10px", display: "flex", gap: 6 }}>
+                  <ActionButton tone="green" onClick={() => void applyAi()} style={{ flex: 1, height: 32 }}>Apply to Editor</ActionButton>
+                  <ActionButton tone="neutral" onClick={() => setAiResult(null)} style={{ height: 32 }}>Dismiss</ActionButton>
+                </div>
+              </>
+            ) : aiBusy && streamingPreview ? (
+              <pre style={{ flex: 1, minHeight: 0, overflow: "auto", margin: "0 10px 10px", padding: "10px", border: `1px solid ${c.line}`, borderRadius: 4, background: c.editor, font: `10.5px/17px ${MONO}`, color: c.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                {streamingPreview}
+              </pre>
+            ) : !resolvedKey() && !aiBusy ? (
+              <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: 10, padding: "16px 14px", color: c.muted, font: `10.5px/16px ${FONT}` }}>
+                <div style={{ fontWeight: 700, fontSize: 11.5, color: c.text }}>
+                  Gemini API Key Required ({GEMINI_MODEL_CONFIG.primaryModel})
+                </div>
+                <div>
+                  Insert your Google AI Studio API key to generate Arduino code and fix diagnostics with the upgraded Gemini model.
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <ActionButton
+                    tone="green"
+                    onClick={() => {
+                      setApiKeyDialog(true);
+                      setApiKeyDraft(settings.geminiApiKey || "");
+                    }}
+                    style={{ height: 28, fontSize: 10 }}
+                  >
+                    Insert Gemini API Key
+                  </ActionButton>
                   <a
                     href="https://aistudio.google.com/app/apikey"
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
                       fontSize: 10.5,
                       fontWeight: 600,
-                      color: isDark ? "#93c5fd" : "#1d4ed8",
+                      color: isDark ? "#6ee7b7" : "#047857",
                       textDecoration: "underline",
                       textUnderlineOffset: 3,
                     }}
                   >
-                    ↗ Generate Free API Key on Google AI Studio
+                    Get API Key on Google AI Studio
                   </a>
-                )}
-                <div style={{ display: "flex", gap: 6 }}>
-                  {!isGeminiApiKeyError(aiError) && (
-                    <ActionButton
-                      tone="green"
-                      onClick={() => void runAi(mode)}
-                      style={{ height: 28, fontSize: 10 }}
-                    >
-                      Retry
-                    </ActionButton>
-                  )}
-                  <ActionButton
-                    tone={isGeminiApiKeyError(aiError) ? "green" : "neutral"}
-                    onClick={() => { setApiKeyDialog(true); setApiKeyDraft(settings.geminiApiKey || ""); }}
-                    style={{ height: 28, fontSize: 10 }}
-                  >
-                    {isGeminiApiKeyError(aiError) ? "Insert New Key" : "Change API Key"}
-                  </ActionButton>
-                  <ActionButton
-                    tone="neutral"
-                    onClick={() => setAiError(null)}
-                    style={{ height: 28, fontSize: 10 }}
-                  >
-                    Dismiss
-                  </ActionButton>
                 </div>
               </div>
-            </div>
-          ) : aiResult ? (
-            <>
-              <div style={{ flex: 1, minHeight: 0, overflow: "auto", margin: "0 10px", border: `1px solid ${c.line}`, background: c.editor, font: `10px/18px ${MONO}` }}>
-                {diff.map((line, i) => (
-                  <div key={i} style={{ display: "grid", gridTemplateColumns: "30px 15px 1fr", minHeight: 19, background: line.kind === "add" ? c.diffAdd : line.kind === "remove" ? c.diffRemove : c.editor, color: line.kind === "remove" ? c.diffRemoveText : line.kind === "add" ? c.diffAddText : c.text }}>
-                    <span style={{ textAlign: "right", paddingRight: 5, color: c.muted, borderRight: `1px solid ${c.line}` }}>{line.kind === "remove" ? line.oldNo : line.newNo || ""}</span>
-                    <span style={{ textAlign: "center" }}>{line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}</span>
-                    <span style={{ whiteSpace: "pre", overflow: "hidden", paddingRight: 6 }}>{line.text || " "}</span>
-                  </div>
-                ))}
+            ) : (
+              <div style={{ flex: 1, display: "grid", placeItems: "center", padding: 16, textAlign: "center", color: c.muted, font: `10px/16px ${FONT}` }}>
+                {aiBusy ? "Waiting for Gemini stream..." : "Astronia's code diff will appear here after generation."}
               </div>
-              <div style={{ padding: "6px 11px", color: c.muted, font: `10px/15px ${FONT}` }}>{aiResult.explanation}</div>
-              <div style={{ padding: "0 10px 10px", display: "flex", gap: 6 }}>
-                <ActionButton tone="green" onClick={() => void applyAi()} style={{ flex: 1, height: 32 }}>Apply to Editor</ActionButton>
-                <ActionButton tone="neutral" onClick={() => setAiResult(null)} style={{ height: 32 }}>Dismiss</ActionButton>
+            )}
+          </div>
+        </aside>}
+
+        {apiKeyDialog && (
+          <div style={{ position: "fixed", inset: 0, zIndex: 1000, display: "grid", placeItems: "center", background: isDark ? "rgba(0,0,0,.75)" : "rgba(39,31,23,.32)" }}>
+            <div style={{ width: 440, maxWidth: "calc(100vw - 32px)", padding: 22, border: `1px solid ${c.line}`, borderRadius: 6, background: c.panel, boxShadow: isDark ? "0 20px 50px rgba(0,0,0,.8)" : "0 20px 40px rgba(0,0,0,.2)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                <strong style={{ fontSize: 14, flex: 1, color: c.text }}>Insert Gemini API Key</strong>
+                <IconButton title="Close" onClick={() => setApiKeyDialog(false)}><X size={14} /></IconButton>
               </div>
-            </>
-          ) : aiBusy && streamingPreview ? (
-            <pre style={{ flex: 1, minHeight: 0, overflow: "auto", margin: "0 10px 10px", padding: "10px", border: `1px solid ${c.line}`, borderRadius: 4, background: c.editor, font: `10.5px/17px ${MONO}`, color: c.text, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-              {streamingPreview}
-            </pre>
-          ) : (
-            <div style={{ flex: 1, display: "grid", placeItems: "center", padding: 16, textAlign: "center", color: c.muted, font: `10px/16px ${FONT}` }}>
-              {aiBusy ? "Waiting for Gemini stream..." : "Astronia's code diff will appear here after generation."}
-            </div>
-          )}
-        </div>
-      </aside>}
 
-      {apiKeyDialog && (
-        <div style={{ position: "fixed", inset: 0, zIndex: 1000, display: "grid", placeItems: "center", background: isDark ? "rgba(0,0,0,.75)" : "rgba(39,31,23,.32)" }}>
-          <div style={{ width: 440, maxWidth: "calc(100vw - 32px)", padding: 22, border: `1px solid ${c.line}`, borderRadius: 6, background: c.panel, boxShadow: isDark ? "0 20px 50px rgba(0,0,0,.8)" : "0 20px 40px rgba(0,0,0,.2)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-              <strong style={{ fontSize: 14, flex: 1, color: c.text }}>Insert Gemini API Key</strong>
-              <IconButton title="Close" onClick={() => setApiKeyDialog(false)}><X size={14} /></IconButton>
-            </div>
-            
-            <p style={{ color: c.muted, fontSize: 11.5, lineHeight: 1.5, marginBottom: 12 }}>
-              To write code and fix diagnostics, ORBIT requires a valid Gemini API key. If your existing key is missing or invalid, generate a new key for free from Google AI Studio.
-            </p>
+              <p style={{ color: c.muted, fontSize: 11.5, lineHeight: 1.5, marginBottom: 12 }}>
+                To write code and fix diagnostics using <code>{GEMINI_MODEL_CONFIG.primaryModel}</code>, ORBIT needs your Gemini API key. Generate a key from Google AI Studio and paste it below.
+              </p>
 
-            <div style={{ marginBottom: 14 }}>
-              <a
-                href="https://aistudio.google.com/app/apikey"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: isDark ? "#6ee7b7" : "#047857",
-                  textDecoration: "underline",
-                  textUnderlineOffset: 3,
-                }}
-              >
-                <span>↗ Generate new API key on Google AI Studio</span>
-              </a>
-            </div>
+              <div style={{ marginBottom: 14 }}>
+                <a
+                  href="https://aistudio.google.com/app/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: isDark ? "#6ee7b7" : "#047857",
+                    textDecoration: "underline",
+                    textUnderlineOffset: 3,
+                  }}
+                >
+                  <span>↗ Generate new API key on Google AI Studio</span>
+                </a>
+              </div>
 
-            <div style={{ position: "relative", marginBottom: 16 }}>
-              <input
-                type={showApiKey ? "text" : "password"}
-                value={apiKeyDraft}
-                onChange={e => setApiKeyDraft(e.target.value)}
-                placeholder="Paste new Gemini API key here (AIzaSy...)"
-                style={{
-                  width: "100%",
-                  boxSizing: "border-box",
-                  height: 38,
-                  padding: "0 38px 0 10px",
-                  border: `1px solid ${c.line}`,
-                  borderRadius: 5,
-                  background: c.editor,
-                  color: c.text,
-                  outline: "none",
-                  font: `12px ${MONO}`,
-                }}
-                autoFocus
-              />
-              <button
-                type="button"
-                onClick={() => setShowApiKey(v => !v)}
-                style={{ position: "absolute", right: 6, top: 6, width: 26, height: 26, border: 0, background: "transparent", color: c.muted, cursor: "pointer" }}
-              >
-                {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
-            </div>
+              <div style={{ position: "relative", marginBottom: 16 }}>
+                <input
+                  type={showApiKey ? "text" : "password"}
+                  value={apiKeyDraft}
+                  onChange={e => setApiKeyDraft(e.target.value)}
+                  placeholder="Paste new Gemini API key here (AIzaSy...)"
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    height: 38,
+                    padding: "0 38px 0 10px",
+                    border: `1px solid ${c.line}`,
+                    borderRadius: 5,
+                    background: c.editor,
+                    color: c.text,
+                    outline: "none",
+                    font: `12px ${MONO}`,
+                  }}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey(v => !v)}
+                  style={{ position: "absolute", right: 6, top: 6, width: 26, height: 26, border: 0, background: "transparent", color: c.muted, cursor: "pointer" }}
+                >
+                  {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <ActionButton tone="neutral" onClick={() => setApiKeyDialog(false)}>
-                Cancel
-              </ActionButton>
-              <ActionButton tone="green" onClick={saveApiKey} disabled={!apiKeyDraft.trim()}>
-                Save and Continue
-              </ActionButton>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <ActionButton tone="neutral" onClick={() => setApiKeyDialog(false)}>
+                  Cancel
+                </ActionButton>
+                <ActionButton tone="green" onClick={saveApiKey} disabled={!apiKeyDraft.trim()}>
+                  Save and Continue
+                </ActionButton>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </DevelopPaletteContext.Provider>
   );
 };
 
+export const DevelopWorkspace = React.memo(DevelopWorkspaceImpl);
 export default DevelopWorkspace;

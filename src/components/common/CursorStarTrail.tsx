@@ -34,7 +34,7 @@ export const CursorStarTrail: React.FC = () => {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = 1;
 
     const resize = () => {
       width = window.innerWidth;

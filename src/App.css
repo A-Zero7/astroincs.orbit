@@ -139,8 +139,7 @@ body.orbit-studio-mode #root {
 .astronia-header {
   height: 50px;
   min-height: 50px;
-  background: rgba(12, 17, 29, 0.92);
-  backdrop-filter: blur(12px);
+  background: rgba(12, 17, 29, 0.96);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;

@@ -100,47 +100,63 @@ export const AstroniaLogo: React.FC<AstroniaLogoProps> = ({
     }
   }
 
-  const logoSrc = showWordmark
-    ? effectiveIsDark
-      ? "/assets/orbit-brand-dark.png"
-      : "/assets/orbit-brand-light.png"
-    : effectiveIsDark
-      ? "/assets/orbit-logo-mark-dark.png"
-      : "/assets/orbit-logo-mark-light.png";
+  const markSrc = effectiveIsDark
+    ? "/assets/orbit-logo-mark-dark.png"
+    : "/assets/orbit-logo-mark-light.png";
+
+  const wordmarkFontSize =
+    size === "sm" ? 15 : Math.max(15, Math.round(logoHeight * 0.65));
 
   return (
     <div
       onClick={onClick}
-      className={`inline-flex items-center gap-2 select-none ${
+      className={`inline-flex items-center gap-[9px] select-none ${
         onClick ? "cursor-pointer hover:opacity-85" : ""
       } ${className}`}
       style={{ userSelect: "none" }}
     >
-      <div className="flex flex-col justify-center leading-none">
-        <img
-          src={logoSrc}
-          alt="ORBIT"
-          className={`object-contain pointer-events-none select-none ${wordmarkClassName}`}
-          style={{
-            height: `${logoHeight}px`,
-            width: "auto",
-            maxWidth: "none",
-            display: "block",
-          }}
-          draggable={false}
-          onDragStart={(e) => e.preventDefault()}
-        />
-        {subtitle && (
-          <span
-            className={`text-[8.5px] font-semibold tracking-wider uppercase mt-0.5 leading-none ${
-              effectiveIsDark ? "text-slate-400" : "text-[#785c47]"
-            }`}
-            style={{ fontFamily: "'Inter', sans-serif" }}
-          >
-            {subtitle}
-          </span>
-        )}
-      </div>
+      <img
+        src={markSrc}
+        alt="Astronics"
+        className="object-contain pointer-events-none select-none"
+        style={{
+          height: `${logoHeight}px`,
+          width: "auto",
+          maxWidth: "none",
+          display: "block",
+        }}
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
+      />
+      {(showWordmark || subtitle) && (
+        <div className="flex flex-col justify-center leading-none">
+          {showWordmark && (
+            <span
+              className={`select-none leading-none ${
+                effectiveIsDark ? "text-white" : "text-[#2d1d14]"
+              } ${wordmarkClassName}`}
+              style={{
+                fontFamily: "'Space Grotesk', 'Inter', sans-serif",
+                fontWeight: 700,
+                fontSize: `${wordmarkFontSize}px`,
+                letterSpacing: "0.08em",
+              }}
+            >
+              ORBIT
+            </span>
+          )}
+          {subtitle && (
+            <span
+              className={`text-[8.5px] font-semibold tracking-wider uppercase mt-0.5 leading-none ${
+                effectiveIsDark ? "text-slate-400" : "text-[#785c47]"
+              }`}
+              style={{ fontFamily: "'Inter', sans-serif" }}
+            >
+              {subtitle}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 };

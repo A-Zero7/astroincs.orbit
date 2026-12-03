@@ -16,7 +16,6 @@ import {
 import { useTheme } from "../../core/theme/ThemeContext";
 import { STARTER_TEMPLATES } from "../../core/templates/starterTemplates";
 import HardwarePortSelector from "./HardwarePortSelector";
-import { webSerialHardware } from "../../core/hardware/webSerialHardware";
 
 export type StudioWorkspace = "design" | "develop" | "explore";
 
@@ -81,13 +80,6 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
   const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
   const [verifyToast, setVerifyToast] = useState<{ success: boolean; message: string } | null>(null);
   const [uploadToast, setUploadToast] = useState<{ success: boolean; message: string } | null>(null);
-  const [isHwConnected, setIsHwConnected] = useState(webSerialHardware.isConnected());
-
-  useEffect(() => {
-    return webSerialHardware.subscribe((state) => {
-      setIsHwConnected(state.isConnected);
-    });
-  }, []);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -708,8 +700,8 @@ export const TopControlCenter: React.FC<TopControlCenterProps> = ({
                   ? "border-emerald-600/50 bg-emerald-700 text-white hover:bg-emerald-600"
                   : "border-[#b8a491] bg-[#ded0bf] text-[#2d1d14] hover:bg-[#cfbea9]"
                   }`}
-                aria-label={isHwConnected ? "Upload code directly to physical hardware board" : "Upload to Design workspace's Astronics Alpha board"}
-                title={isHwConnected ? "Upload directly to physical hardware board (Web Serial)" : "Upload code to Design workspace's Astronics Alpha board"}
+                aria-label="Upload to Design workspace's Astronics Alpha board"
+                title="Upload code to Design workspace's Astronics Alpha board"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Upload</span>
